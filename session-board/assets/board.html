@@ -1,0 +1,296 @@
+<title>Open Claude Sessions</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: one working column; a sticky summary bar, then sessions grouped by what they need from you. */
+:root {
+  --bg: #f5f6f8;
+  --surface: #ffffff;
+  --fg: #16191f;
+  --muted: #5d6473;
+  --faint: #8a91a0;
+  --line: #e2e5eb;
+  --accent: #2b6f6a;
+  --accent-ink: #ffffff;
+  --needs: #b25e09;
+  --needs-bg: #fdf1e3;
+  --unfinished: #2f5fb3;
+  --unfinished-bg: #e8effb;
+  --finished: #3d7d45;
+  --finished-bg: #e7f3e8;
+  --working: #2b6f6a;
+  --working-bg: #e2f1ef;
+  --done: #6b7280;
+  --done-bg: #eef0f3;
+  --personal: #7a4fb0;
+  --scriptura: #a2492f;
+  --font: "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f1216; --surface: #171b21; --fg: #e7eaef; --muted: #a1a8b5; --faint: #747c8a; --line: #272d36;
+    --accent: #5fb8b0; --accent-ink: #0b1513;
+    --needs: #f0a554; --needs-bg: #33240f; --unfinished: #84a9ef; --unfinished-bg: #18243a;
+    --finished: #7fc387; --finished-bg: #17291a; --working: #5fb8b0; --working-bg: #12292a;
+    --done: #9aa1ad; --done-bg: #1d2128; --personal: #b894e6; --scriptura: #e0896b;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f1216; --surface: #171b21; --fg: #e7eaef; --muted: #a1a8b5; --faint: #747c8a; --line: #272d36;
+  --accent: #5fb8b0; --accent-ink: #0b1513;
+  --needs: #f0a554; --needs-bg: #33240f; --unfinished: #84a9ef; --unfinished-bg: #18243a;
+  --finished: #7fc387; --finished-bg: #17291a; --working: #5fb8b0; --working-bg: #12292a;
+  --done: #9aa1ad; --done-bg: #1d2128; --personal: #b894e6; --scriptura: #e0896b;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { background: var(--bg); color: var(--fg); font: 15px/1.5 var(--font); }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--bg); }
+.wrap { max-width: 900px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 28px 64px; }
+header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 16px; }
+h1 { font-size: 24px; font-weight: 650; letter-spacing: -0.01em; margin: 0; text-wrap: balance; }
+.scanned { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.bar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; background: var(--bg); padding-block: 12px; margin-top: 8px; border-bottom: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; }
+.counts { display: flex; flex-wrap: wrap; gap: 6px; }
+.count { font: 500 12px var(--mono); padding: 3px 8px; border-radius: 999px; background: var(--s-bg); color: var(--s-fg); font-variant-numeric: tabular-nums; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--surface); }
+.seg button { font: 500 13px var(--font); border: 0; background: transparent; color: var(--muted); padding: 5px 11px; cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--fg); color: var(--bg); }
+.seg button:focus-visible, .btn:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+section { margin-top: 28px; }
+h2 { font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin: 0 0 10px; display: flex; gap: 8px; align-items: center; }
+h2 .n { font-family: var(--mono); color: var(--faint); letter-spacing: 0; }
+h2 .hint { text-transform: none; letter-spacing: 0; font-weight: 400; color: var(--faint); }
+.list { display: grid; gap: 8px; }
+.row { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; display: grid; gap: 6px; min-width: 0; }
+.row.isdone { opacity: 0.72; }
+.top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.chip { font: 500 11.5px var(--mono); padding: 2px 7px; border-radius: 5px; background: var(--s-bg); color: var(--s-fg); white-space: nowrap; }
+.title { font-weight: 600; font-size: 16px; min-width: 0; overflow-wrap: anywhere; }
+.meta { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--faint); font: 12px var(--mono); font-variant-numeric: tabular-nums; }
+.acct { font-weight: 500; }
+.acct.personal { color: var(--personal); }
+.acct.scriptura { color: var(--scriptura); }
+.live::before { content: "●"; margin-right: 4px; color: var(--working); }
+.gone::before { content: "○"; margin-right: 4px; }
+.summary { color: var(--fg); margin: 2px 0 0; max-width: 72ch; overflow-wrap: anywhere; }
+.next { color: var(--muted); margin: 0; max-width: 72ch; font-size: 14px; overflow-wrap: anywhere; }
+.next b { color: var(--fg); font-weight: 600; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; align-items: center; }
+.btn { font: 500 13px var(--font); border-radius: 7px; padding: 6px 12px; cursor: pointer; text-decoration: none; border: 1px solid var(--line); background: var(--surface); color: var(--fg); display: inline-flex; align-items: center; gap: 6px; }
+.btn:hover { border-color: var(--faint); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.btn.primary:hover { filter: brightness(1.08); }
+.btn.quiet { border-color: transparent; color: var(--muted); padding-inline: 8px; }
+.btn.quiet:hover { color: var(--fg); border-color: var(--line); }
+.btn[disabled] { opacity: 0.5; cursor: default; }
+.copied { font: 12px var(--mono); color: var(--accent); }
+.empty, .notice { color: var(--muted); background: var(--surface); border: 1px dashed var(--line); border-radius: 10px; padding: 18px; }
+.notice { border-style: solid; font-size: 14px; margin-top: 16px; }
+details > summary { cursor: pointer; list-style: none; }
+details > summary::-webkit-details-marker { display: none; }
+details > summary h2::before { content: "▸"; font-size: 11px; }
+details[open] > summary h2::before { content: "▾"; }
+code.cmd { font: 12px var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+[data-s="needs-you"] { --s-fg: var(--needs); --s-bg: var(--needs-bg); }
+[data-s="unfinished"] { --s-fg: var(--unfinished); --s-bg: var(--unfinished-bg); }
+[data-s="working"] { --s-fg: var(--working); --s-bg: var(--working-bg); }
+[data-s="finished"] { --s-fg: var(--finished); --s-bg: var(--finished-bg); }
+[data-s="done"], [data-s="empty"] { --s-fg: var(--done); --s-bg: var(--done-bg); }
+@media (prefers-reduced-motion: no-preference) { .row { transition: opacity .2s; } }
+</style>
+
+<div class="wrap">
+  <header>
+    <h1>Open Claude Sessions</h1>
+    <span class="scanned" id="scanned">Loading…</span>
+  </header>
+  <div class="bar">
+    <div class="counts" id="counts"></div>
+    <div class="seg" role="group" aria-label="Account">
+      <button type="button" id="f-all" data-f="all" aria-pressed="true">All</button>
+      <button type="button" id="f-personal" data-f="personal" aria-pressed="false">Personal</button>
+      <button type="button" id="f-scriptura" data-f="scriptura" aria-pressed="false">Scriptura</button>
+    </div>
+  </div>
+  <div id="notice" class="notice" hidden></div>
+  <main id="board">
+    <div class="empty" id="placeholder">Sessions appear here after Claude runs the <b>session-board</b> skill. Each one shows what it was doing, what's left, and buttons to resume it or mark it done.</div>
+  </main>
+</div>
+
+<script>
+const GROUPS = [
+  { key: "needs-you", label: "Needs you", hint: "waiting on your answer or decision" },
+  { key: "working", label: "Working", hint: "running right now" },
+  { key: "unfinished", label: "Unfinished", hint: "more to do" },
+  { key: "finished", label: "Looks finished", hint: "work wrapped, but no clean /done" },
+  { key: "done", label: "Done", hint: "clean /done or marked done", collapsed: true },
+];
+const STATUS_LABEL = { "needs-you": "needs you", working: "working", unfinished: "unfinished", finished: "finished", done: "done", empty: "empty" };
+
+let rows = new Map();
+let marks = new Map();
+let scanAt = null;
+let filter = "all";
+let db = null;
+let doneOpen = false;
+try { filter = localStorage.getItem("sb-filter") || "all"; } catch (e) {}
+
+const $ = (id) => document.getElementById(id);
+function el(tag, attrs, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === "class") n.className = v;
+    else if (k === "text") n.textContent = v;
+    else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else n.setAttribute(k, v === true ? "" : v);
+  }
+  for (const k of kids) if (k != null) n.append(k);
+  return n;
+}
+function ago(iso) {
+  if (!iso) return "";
+  const s = (Date.now() - new Date(iso).getTime()) / 1000;
+  if (s < 90) return "just now";
+  const m = s / 60, h = m / 60, d = h / 24;
+  if (m < 60) return Math.round(m) + " min ago";
+  if (h < 36) return Math.round(h) + " h ago";
+  return Math.round(d) + " d ago";
+}
+function isMarked(r) { const m = marks.get(r.id); return !!(m && m.done); }
+function effective(r) {
+  if (isMarked(r)) return "done";
+  return r.status || "unfinished";
+}
+function resumeCmd(r) {
+  const cfg = r.account === "scriptura" ? "CLAUDE_CONFIG_DIR=~/.claude-scriptura " : "";
+  const cd = r.cwd ? "cd '" + String(r.cwd).replace(/'/g, "'\\''") + "' && " : "";
+  return cd + cfg + "claude --resume " + r.id;
+}
+async function copy(text, btn) {
+  try { await navigator.clipboard.writeText(text); flash(btn, "Copied"); }
+  catch (e) {
+    const code = btn.closest(".row").querySelector("code.cmd");
+    if (code) { code.hidden = false; const rg = document.createRange(); rg.selectNodeContents(code); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(rg); }
+    flash(btn, "Selected — press ⌘C");
+  }
+}
+function flash(btn, msg) {
+  const s = el("span", { class: "copied", text: msg });
+  btn.after(s); setTimeout(() => s.remove(), 1800);
+}
+async function setDone(r, value, btn) {
+  if (!db) return;
+  btn.disabled = true;
+  try {
+    await db.doc("marks/" + r.id).set({ done: value, at: new Date().toISOString() });
+  } catch (e) {
+    btn.disabled = false;
+    showNotice("Couldn't save that change (" + (e && e.code || "error") + "). Try again in a moment.");
+  }
+}
+function showNotice(msg) { const n = $("notice"); n.textContent = msg; n.hidden = !msg; }
+
+function card(r) {
+  const s = effective(r);
+  const top = el("div", { class: "top" },
+    el("span", { class: "chip", "data-s": s, text: STATUS_LABEL[s] || s }),
+    el("span", { class: "title", text: r.title || "Untitled session" }),
+  );
+  const metaLine = el("div", { class: "meta" },
+    el("span", { class: "acct " + (r.account || ""), text: r.account === "scriptura" ? "Scriptura" : "Personal" }),
+    r.alive ? el("span", { class: "live", text: r.tabName ? "open · " + r.tabName : "open" }) : el("span", { class: "gone", text: "not running" }),
+    r.lastActivity ? el("span", { text: "active " + ago(r.lastActivity) }) : null,
+    el("span", { text: String(r.id).slice(0, 8) }),
+  );
+  const summary = r.summary ? el("p", { class: "summary", text: r.summary }) : null;
+  const next = r.next ? el("p", { class: "next" }, el("b", { text: s === "needs-you" ? "Waiting on: " : "Left: " }), document.createTextNode(r.next)) : null;
+
+  const actions = el("div", { class: "actions" });
+  if (r.resume && /^claude-session:\/\//.test(r.resume)) {
+    actions.append(el("a", { class: "btn primary", href: r.resume, target: "_blank", rel: "noopener", title: r.alive ? "Still open in Ghostty — switching to its tab is usually better" : "Resume in Ghostty", text: "Resume" }));
+  }
+  const cmd = resumeCmd(r);
+  const copyBtn = el("button", { type: "button", class: "btn", text: "Copy command" });
+  copyBtn.addEventListener("click", () => copy(cmd, copyBtn));
+  actions.append(copyBtn);
+  if (r.web && /^https:\/\//.test(r.web)) actions.append(el("a", { class: "btn quiet", href: r.web, target: "_blank", rel: "noopener", text: "Open on web ↗" }));
+  const marked = isMarked(r);
+  const doneBtn = el("button", { type: "button", class: "btn quiet", text: marked ? "Undo done" : "Mark done ✓" });
+  doneBtn.addEventListener("click", () => setDone(r, !marked, doneBtn));
+  if (!(r.status === "done" && !marked)) actions.append(doneBtn);
+  const code = el("code", { class: "cmd", text: cmd, hidden: true });
+
+  return el("article", { class: "row" + (s === "done" ? " isdone" : ""), "data-id": r.id }, top, metaLine, summary, next, actions, code);
+}
+
+function render() {
+  const board = $("board");
+  const visible = [...rows.values()].filter((r) => filter === "all" || r.account === filter);
+  const counts = $("counts");
+  counts.replaceChildren();
+  for (const g of GROUPS) {
+    const n = visible.filter((r) => effective(r) === g.key || (g.key === "done" && effective(r) === "empty")).length;
+    if (n) counts.append(el("span", { class: "count", "data-s": g.key, text: n + " " + g.label.toLowerCase() }));
+  }
+  if (scanAt) {
+    const running = [...rows.values()].filter((r) => r.alive).length;
+    $("scanned").textContent = "Scanned " + ago(scanAt) + " · " + running + " running · " + rows.size + " tracked";
+  }
+  if (!rows.size) return;
+  const frag = document.createDocumentFragment();
+  for (const g of GROUPS) {
+    const items = visible
+      .filter((r) => effective(r) === g.key || (g.key === "done" && effective(r) === "empty"))
+      .sort((a, b) => String(b.lastActivity || "").localeCompare(String(a.lastActivity || "")));
+    if (!items.length) continue;
+    const head = el("h2", {}, document.createTextNode(g.label), el("span", { class: "n", text: String(items.length) }), el("span", { class: "hint", text: g.hint }));
+    const list = el("div", { class: "list" }, ...items.map(card));
+    if (g.collapsed) {
+      const d = el("details", { open: doneOpen }, el("summary", {}, head), list);
+      d.addEventListener("toggle", () => { doneOpen = d.open; });
+      frag.append(el("section", {}, d));
+    } else {
+      frag.append(el("section", {}, head, list));
+    }
+  }
+  board.replaceChildren(frag);
+}
+
+for (const b of document.querySelectorAll(".seg button")) {
+  b.setAttribute("aria-pressed", String(b.dataset.f === filter));
+  b.addEventListener("click", () => {
+    filter = b.dataset.f;
+    try { localStorage.setItem("sb-filter", filter); } catch (e) {}
+    for (const o of document.querySelectorAll(".seg button")) o.setAttribute("aria-pressed", String(o === b));
+    render();
+  });
+}
+
+(async () => {
+  db = await claude.use("db");
+  if (!db) { $("scanned").textContent = "Board data isn't available in this view."; return; }
+  let loaded = false;
+  const timer = setTimeout(() => { if (!loaded) showNotice("Can't reach the board's data yet. What's shown may be out of date."); }, 10000);
+  db.collection("scans").orderBy("at", "desc").limit(1).onSnapshot((snap) => {
+    const latest = snap.docs[0] && snap.docs[0].data();
+    const sessions = (latest && latest.sessions) || {};
+    scanAt = latest ? latest.at : null;
+    rows = new Map(Object.entries(sessions).map(([id, r]) => [id, { ...r, id }]));
+    if (!snap.metadata.fromCache) { loaded = true; clearTimeout(timer); showNotice(""); }
+    if (loaded && !rows.size) $("placeholder") && ($("placeholder").textContent = "No sessions tracked yet. Ask Claude to refresh the session board.");
+    render();
+  }, (e) => { loaded = true; clearTimeout(timer); showNotice("The board's data stopped updating (" + e.code + "). Reload to try again."); });
+  db.collection("marks").onSnapshot((snap) => {
+    marks = new Map(snap.docs.map((d) => [d.id, d.data()]));
+    render();
+  }, () => {});
+  setInterval(render, 60000);
+})();
+</script>

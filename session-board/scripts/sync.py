@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""Build the session board's snapshot document from a scan.
+
+The board's database holds two collections:
+  scans/<id>   one write-once snapshot per refresh: {at, sessions: {sid: row}}
+               (the page shows the newest; never updated, so never needs a
+               version pin)
+  marks/<sid>  {done, at}, written only by the page's "Mark done" button
+
+Subcommands
+  plan  SCAN [--prev PREV]
+        Print a compact digest of every session that needs a fresh
+        assessment (new, or active since the previous snapshot). Claude
+        reads it and writes ASSESS.
+  build SCAN ASSESS OUT [--prev PREV] [--marks MARKSDIR]
+        Write the new snapshot document to OUT and print its doc id.
+        Sessions without a new assessment keep the previous one. Sessions
+        from the previous snapshot that are no longer running stay on the
+        board (alive: false) until they're done; done ones that stopped
+        running drop off after 7 days.
+
+SCAN     scan.py output
+PREV     the previous scans/<id> doc (ArtifactData query with out_dir)
+ASSESS   {"<sid or 8-char prefix>": [status, summary, next]}
+MARKSDIR the dumped marks/ collection (ArtifactData list with out_dir); the
+         folder holding <sid>.json files
+"""
+import json
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+SCAN_FIELDS = (
+    "title", "account", "alive", "tabName", "lastActivity", "resume", "web", "cwd",
+    "ranDone", "doneClean",
+)
+KEEP_DONE_DAYS = 7
+
+
+def opt(args, name):
+    if name in args:
+        i = args.index(name)
+        val = args[i + 1]
+        del args[i : i + 2]
+        return val
+    return None
+
+
+def load_prev(path):
+    if not path or not Path(path).exists():
+        return {}
+    return json.loads(Path(path).read_text()).get("sessions", {})
+
+
+def plan(args):
+    prev = load_prev(opt(args, "--prev"))
+    scan = json.loads(Path(args[0]).read_text())
+    n = 0
+    for r in scan:
+        p = prev.get(r["id"])
+        if p and p.get("summary") and p.get("lastActivity") == r.get("lastActivity") and not r.get("isThisSession"):
+            continue
+        n += 1
+        flag = "DONE" if r.get("doneClean") else ("ran /done, then more" if r.get("ranDone") else "")
+        print(f"## {r['id'][:8]} {r['account']} guess={r['status']} reg={r.get('regStatus')} "
+              f"last={(r.get('lastActivity') or '')[:16]} prompts={r['prompts']} {flag} | {r.get('title')}")
+        if p:
+            print(f"  previous: [{p.get('status')}] {p.get('summary')} | next: {p.get('next')}")
+        print(f"  first> {(r.get('firstPrompt') or '')[:200]}")
+        print(f"  last>  {(r.get('lastPrompt') or '')[:200]}")
+        print(f"  recap: {(r.get('awaySummary') or '')[:320]}")
+        print(f"  reply: …{(r.get('lastAssistant') or '')[-320:]}")
+    print(f"\n{n} of {len(scan)} sessions need an assessment.", file=sys.stderr)
+
+
+def build(args):
+    prev = load_prev(opt(args, "--prev"))
+    marks_dir = opt(args, "--marks")
+    scan_path, assess_path, out_path = args
+    scan = json.loads(Path(scan_path).read_text())
+    assess = json.loads(Path(assess_path).read_text()) if Path(assess_path).exists() else {}
+    marks = {}
+    if marks_dir and Path(marks_dir).is_dir():
+        for f in Path(marks_dir).glob("*.json"):
+            try:
+                marks[f.stem] = json.loads(f.read_text())
+            except json.JSONDecodeError:
+                pass
+    now = datetime.now(timezone.utc)
+    rows, unassessed = {}, []
+    for r in scan:
+        sid = r["id"]
+        row = {k: r.get(k) for k in SCAN_FIELDS}
+        p = prev.get(sid, {})
+        a = assess.get(sid) or assess.get(sid[:8])
+        if a:
+            row["status"], row["summary"], row["next"] = a
+        elif p.get("summary"):
+            row["status"], row["summary"], row["next"] = p.get("status"), p.get("summary"), p.get("next")
+        else:
+            row["status"], row["summary"], row["next"] = r.get("status"), None, None
+            unassessed.append(sid)
+        if r.get("doneClean"):
+            row["status"] = "done"
+        row["firstSeen"] = p.get("firstSeen") or now.isoformat()
+        if not r.get("alive"):
+            row["closedAt"] = p.get("closedAt") or now.isoformat()
+        rows[sid] = row
+    for sid, p in prev.items():
+        if sid in rows:
+            continue
+        row = dict(p)
+        row["alive"] = False
+        row["closedAt"] = p.get("closedAt") or now.isoformat()
+        rows[sid] = row
+    # Drop finished history: done (clean /done or marked) and not running for a week.
+    for sid in list(rows):
+        row = rows[sid]
+        done = row.get("status") == "done" or (marks.get(sid) or {}).get("done")
+        closed = row.get("closedAt")
+        if done and not row.get("alive") and closed:
+            if now - datetime.fromisoformat(closed.replace("Z", "+00:00")) > timedelta(days=KEEP_DONE_DAYS):
+                del rows[sid]
+    doc_id = now.strftime("%Y%m%dT%H%M%SZ")
+    Path(out_path).write_text(json.dumps({"at": now.isoformat(), "sessions": rows}, ensure_ascii=False))
+    print(json.dumps({"doc_id": doc_id, "file": out_path, "rows": len(rows),
+                      "running": sum(1 for r in rows.values() if r.get("alive")),
+                      "unassessed": unassessed}, indent=1))
+
+
+if __name__ == "__main__":
+    a = sys.argv[1:]
+    if not a or a[0] not in ("plan", "build"):
+        sys.exit(__doc__)
+    (plan if a[0] == "plan" else build)(a[1:])
