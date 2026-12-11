@@ -39,7 +39,7 @@ D=~/.local/state/session-board; S=~/Developer/agent-skills/session-board/scripts
 4. Assess: write `$D/assess.json` as `{"<8-char id>": [status, summary, next]}` for every session in the digest, and nothing else. When the digest isn't enough, read the tail of the session's `transcript` path from `scan.json`.
 5. Build: `python3 $S/sync.py build $D/scan.json $D/assess.json $D/snapshot.json --prev $P --marks $D/m/marks`. It prints `doc_id`. Rows from the previous snapshot that stopped running stay on the board (`alive: false`) until they're done. Done rows that stopped running drop off after 7 days.
 6. Publish: `ArtifactData` `set` on `scans`, `doc_id` from step 5, `file_path: $D/snapshot.json`.
-7. Prune: if more than 10 `scans` docs exist (`list` on `scans`), delete the oldest with a `batch` of `delete` entries, each `if_version: 1` (scans are never updated).
+7. Prune: if more than 10 `scans` docs exist (`list` on `scans` with `out_dir: $D/all`, so the contents stay out of context), delete the oldest with a `batch` of `delete` entries, each `if_version: 1` (scans are never updated).
 8. Report in one or two lines: counts by status, plus anything newly `needs-you`. Link the board.
 
 ## Reboot
