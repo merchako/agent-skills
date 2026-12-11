@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Reboot the Mac and reopen every open Claude CLI session after login.
 
-  reboot-restore reboot [--yes] [--force] [--dry-run]
+  reboot-restore reboot [--yes] [--force] [--dry-run] [--skip ID,ID,...]
       1. Save every running interactive Claude CLI session (both profiles)
-         that hasn't ended with a clean /done to ~/.local/state/session-board/reopen.json.
+         that hasn't ended with a clean /done, and isn't in --skip (full ids or
+         8-char prefixes: the board's marked-done rows), to
+         ~/.local/state/session-board/reopen.json.
       2. Run reboot-check; stop if a mid-write process is running (unless --force).
       3. Ask for confirmation (skip with --yes), then, in a detached process:
          wait 10 s, end those Claude sessions cleanly (SIGTERM), and ask macOS
@@ -53,10 +55,11 @@ def alive(pid):
         return True
 
 
-def save_manifest():
+def save_manifest(skip=()):
     out = subprocess.run([sys.executable, str(HERE / "scan.py")], capture_output=True, text=True, check=True)
     scan = json.loads(out.stdout)
-    keep = [r for r in scan if r.get("alive") and not r.get("doneClean")]
+    keep = [r for r in scan if r.get("alive") and not r.get("doneClean")
+            and r["id"] not in skip and r["id"][:8] not in skip]
     STATE.mkdir(parents=True, exist_ok=True)
     manifest = {
         "savedAt": datetime.now().astimezone().isoformat(),
@@ -99,9 +102,12 @@ def detach_and_restart(pids):
 
 
 def cmd_reboot(args):
-    manifest, skipped = save_manifest()
+    skip = set()
+    if "--skip" in args:
+        skip = {s.strip() for s in args[args.index("--skip") + 1].split(",") if s.strip()}
+    manifest, skipped = save_manifest(skip)
     n = len(manifest["sessions"])
-    print(f"Saved {n} open Claude sessions to {MANIFEST}" + (f" ({skipped} with a clean /done left out)" if skipped else "") + ".")
+    print(f"Saved {n} open Claude sessions to {MANIFEST}" + (f" ({skipped} done or skipped left out)" if skipped else "") + ".")
     if REBOOT_CHECK.exists():
         rc = subprocess.run(["bash", str(REBOOT_CHECK)], capture_output=True, text=True)
         verdict = rc.stdout[rc.stdout.rfind("VERDICT"):] if "VERDICT" in rc.stdout else rc.stdout[-800:]
