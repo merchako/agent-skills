@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<!-- Session restore (session-board skill): at login, reopen the Claude CLI sessions that
+     `reboot-restore reboot` saved to ~/.local/state/session-board/reopen.json. Does nothing
+     when there's no manifest, or archives it unopened when it's over 24 h old.
+     Install: bash ~/Developer/agent-skills/session-board/launchd/install.sh -->
+<dict>
+  <key>Label</key><string>com.merc.session-restore</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/opt/homebrew/bin/python3</string>
+    <string>/Users/merc/Developer/agent-skills/session-board/scripts/reboot_restore.py</string>
+    <string>restore</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>HOME</key><string>/Users/merc</string>
+    <key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>StandardOutPath</key><string>/Users/merc/Library/Logs/session-restore.log</string>
+  <key>StandardErrorPath</key><string>/Users/merc/Library/Logs/session-restore.log</string>
+</dict>
+</plist>

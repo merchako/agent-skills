@@ -220,6 +220,7 @@ function card(r) {
   const copyBtn = el("button", { type: "button", class: "btn", text: "Copy command" });
   copyBtn.addEventListener("click", () => copy(cmd, copyBtn));
   actions.append(copyBtn);
+  if (r.app && /^claude-session:\/\/app\//.test(r.app)) actions.append(el("a", { class: "btn", href: r.app, target: "_blank", rel: "noopener", title: r.alive ? "Opens this running session in Claude.app (Remote Control)" : "Not running: Claude.app can show its history but can't continue it until you Resume", text: "Open in Claude.app" }));
   if (r.web && /^https:\/\//.test(r.web)) actions.append(el("a", { class: "btn quiet", href: r.web, target: "_blank", rel: "noopener", text: "Open on web ↗" }));
   const marked = isMarked(r);
   const doneBtn = el("button", { type: "button", class: "btn quiet", text: marked ? "Undo done" : "Mark done ✓" });

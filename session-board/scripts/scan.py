@@ -183,6 +183,7 @@ def record(account, sid, reg=None):
     rec.update(info)
     bridge = (reg or {}).get("bridgeSessionId") or info.get("bridge")
     rec["web"] = f"https://claude.ai/code/{bridge}" if bridge else None
+    rec["app"] = f"claude-session://app/{account}/{bridge}" if bridge else None
     rec.pop("bridge", None)
     if not rec["cwd"] and tpath:
         with open(tpath, encoding="utf-8", errors="replace") as f:

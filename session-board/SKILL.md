@@ -42,7 +42,19 @@ D=~/.local/state/session-board; S=~/Developer/agent-skills/session-board/scripts
 7. Prune: if more than 10 `scans` docs exist (`list` on `scans`), delete the oldest with a `batch` of `delete` entries, each `if_version: 1` (scans are never updated).
 8. Report in one or two lines: counts by status, plus anything newly `needs-you`. Link the board.
 
+## Reboot and reopen
+
+When Alex wants to reboot ("reboot and keep my sessions", "restart and reopen everything"):
+
+1. Refresh the board (above), so its summaries are current.
+2. Run `reboot-restore reboot --yes`. It saves every running CLI session without a clean `/done` to `$D/reopen.json` and runs `reboot-check`. It stops if a process is mid-write; `--force` overrides that, only on Alex's say-so. Otherwise it detaches, waits 10 s, ends the Claude sessions with SIGTERM (this one included), and asks macOS to restart. Tell Alex this before running it, because this session ends too.
+3. At login, the `com.merc.session-restore` LaunchAgent runs `reboot-restore restore`. After 20 s it opens each saved session through its `claude-session://cli/...` link (one Ghostty window each, right profile and folder), then moves the manifest to `$D/restored/`. A manifest over 24 h old is archived without reopening.
+
+Alex can also run `reboot-restore reboot` himself in a terminal; without `--yes` it asks first. `--dry-run` saves, checks and removes the manifest without restarting. Install or reinstall the command and agent with `bash launchd/install.sh`. The agent is registered in the vault's `Meta/Background Jobs.md`. Log: `~/Library/Logs/session-restore.log`.
+
 ## Notes
+
+- **Open in Claude.app.** Rows with Remote Control on carry `claude-session://app/<account>/session_…`, which opens the session in the desktop app. That works live only while the CLI session is running; after a reboot the app shows history until the session is resumed. The app is signed into one account at a time.
 
 - **Resume links.** `claude-session://cli/<account>/<id>` is handled by `~/Applications/Claude Session Link.app` (vault `Scripts/claude-session-link/`). It resumes the session in Ghostty under the right profile. Custom-scheme links may not open from inside the artifact frame, so the page also has **Copy command** (`cd '<cwd>' && [CLAUDE_CONFIG_DIR=~/.claude-scriptura] claude --resume <id>`).
 - **Running sessions.** Resuming a session that's still open starts a second process on the same transcript. Alex should switch to its Ghostty tab instead; the row shows the tab name.

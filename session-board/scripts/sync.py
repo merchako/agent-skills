@@ -31,7 +31,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 SCAN_FIELDS = (
-    "title", "account", "alive", "tabName", "lastActivity", "resume", "web", "cwd",
+    "title", "account", "alive", "tabName", "lastActivity", "resume", "app", "web", "cwd",
     "ranDone", "doneClean",
 )
 KEEP_DONE_DAYS = 7
