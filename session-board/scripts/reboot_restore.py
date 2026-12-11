@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reboot the Mac and reopen every open Claude CLI session after login.
+"""Save the open Claude CLI sessions, reboot, and reopen them on request.
 
   reboot-restore reboot [--yes] [--force] [--dry-run] [--skip ID,ID,...]
       1. Save every running interactive Claude CLI session (both profiles)
@@ -10,11 +10,11 @@
       3. Ask for confirmation (skip with --yes), then, in a detached process:
          wait 10 s, end those Claude sessions cleanly (SIGTERM), and ask macOS
          to restart (System Events, so apps can still save or object).
-  reboot-restore restore
-      Run at login by the com.merc.session-restore LaunchAgent. If a manifest
-      younger than 24 h exists, open each session with its claude-session://
-      link (a Ghostty window, right profile, right folder), then archive the
-      manifest under restored/.
+  reboot-restore reopen [--ids ID,ID,...]
+      Resume sessions now, one Ghostty window each: the given ids (the
+      handler finds each one's profile and folder), or else everything in the
+      last saved manifest. Nothing reopens on its own after a reboot; Alex
+      picks what to reopen on the session board.
 
 Log: ~/Library/Logs/session-restore.log
 """
@@ -33,7 +33,6 @@ STATE = Path.home() / ".local/state/session-board"
 MANIFEST = STATE / "reopen.json"
 LOG = Path.home() / "Library/Logs/session-restore.log"
 REBOOT_CHECK = Path.home() / "Developer/agent-skills/reboot-check/scripts/reboot-check.sh"
-MAX_AGE_H = 24
 
 
 def log(msg):
@@ -132,45 +131,43 @@ def cmd_reboot(args):
             return 1
     pids = [s["pid"] for s in manifest["sessions"] if s.get("pid")]
     log(f"reboot requested: {n} sessions saved")
-    print(f"\nIn 10 s: ending {n} Claude sessions, then restarting. They reopen after you log back in.")
+    print(f"\nIn 10 s: ending {n} Claude sessions, then restarting. Reopen them from the session board after login.")
     print("Apps with unsaved work (or a Ghostty tab running something else) may still ask before quitting.")
     detach_and_restart(pids)
     return 0
 
 
-def cmd_restore(args):
-    if not MANIFEST.exists():
-        return 0
-    manifest = json.loads(MANIFEST.read_text())
-    saved = datetime.fromisoformat(manifest["savedAt"])
-    age_h = (datetime.now().astimezone() - saved).total_seconds() / 3600
-    archive = STATE / "restored"
-    archive.mkdir(parents=True, exist_ok=True)
-    dest = archive / f"{saved.strftime('%Y%m%dT%H%M%S')}.json"
-    if age_h > MAX_AGE_H:
-        MANIFEST.rename(dest)
-        log(f"manifest {age_h:.0f} h old; archived without reopening")
-        return 0
-    MANIFEST.rename(dest)  # claim it first so a second login can't reopen twice
-    if "--now" not in args:
-        time.sleep(20)  # let the login settle
-    opened = 0
-    for s in manifest["sessions"]:
+def cmd_reopen(args):
+    """Resume saved sessions now, each in its own Ghostty window."""
+    ids = set()
+    if "--ids" in args:
+        ids = {i.strip() for i in args[args.index("--ids") + 1].split(",") if i.strip()}
+    sessions = []
+    if MANIFEST.exists():
+        sessions = json.loads(MANIFEST.read_text())["sessions"]
+    if ids:
+        known = {s["id"]: s for s in sessions}
+        sessions = [known.get(i) or {"id": i, "account": "personal"} for i in ids]
+    if not sessions:
+        print("Nothing to reopen: no saved sessions and no --ids.")
+        return 1
+    for n, s in enumerate(sessions):
+        if n:
+            time.sleep(1.5)
         url = f"claude-session://cli/{s['account']}/{s['id']}"
         if s.get("cwd"):
             url += "?cwd=" + quote(s["cwd"], safe="")
         subprocess.run(["open", url])
-        opened += 1
-        time.sleep(2)
-    log(f"reopened {opened} sessions from {dest.name}")
+    log(f"reopened {len(sessions)} sessions")
+    print(f"Reopened {len(sessions)} sessions.")
     return 0
 
 
 def main():
     a = sys.argv[1:]
-    if not a or a[0] not in ("reboot", "restore"):
+    if not a or a[0] not in ("reboot", "reopen"):
         sys.exit(__doc__)
-    sys.exit(cmd_reboot(a[1:]) if a[0] == "reboot" else cmd_restore(a[1:]))
+    sys.exit(cmd_reboot(a[1:]) if a[0] == "reboot" else cmd_reopen(a[1:]))
 
 
 if __name__ == "__main__":

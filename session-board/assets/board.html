@@ -89,6 +89,11 @@ h2 .hint { text-transform: none; letter-spacing: 0; font-weight: 400; color: var
 .btn.quiet:hover { color: var(--fg); border-color: var(--line); }
 .btn[disabled] { opacity: 0.5; cursor: default; }
 .copied { font: 12px var(--mono); color: var(--accent); }
+.reopen { margin-top: 16px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+.reopen #reopen-text { flex: 1 1 220px; min-width: 0; color: var(--muted); font-size: 14px; }
+.reopen #reopen-text b { color: var(--fg); }
+.btn.primary.off { opacity: 0.45; pointer-events: none; }
+.pick { width: 18px; height: 18px; accent-color: var(--accent); cursor: pointer; margin: 0; }
 .empty, .notice { color: var(--muted); background: var(--surface); border: 1px dashed var(--line); border-radius: 10px; padding: 18px; }
 .notice { border-style: solid; font-size: 14px; margin-top: 16px; }
 details > summary { cursor: pointer; list-style: none; }
@@ -117,6 +122,13 @@ code.cmd { font: 12px var(--mono); color: var(--muted); overflow-wrap: anywhere;
       <button type="button" id="f-scriptura" data-f="scriptura" aria-pressed="false">Scriptura</button>
     </div>
   </div>
+  <div class="reopen" id="reopen" hidden>
+    <span id="reopen-text"></span>
+    <button type="button" class="btn quiet" id="sel-all">Select all unfinished</button>
+    <button type="button" class="btn quiet" id="sel-none">Clear</button>
+    <a class="btn primary" id="reopen-go" href="#" target="_blank" rel="noopener">Reopen selected</a>
+    <button type="button" class="btn" id="reopen-copy">Copy command</button>
+  </div>
   <div id="notice" class="notice" hidden></div>
   <main id="board">
     <div class="empty" id="placeholder">Sessions appear here after Claude runs the <b>session-board</b> skill. Each one shows what it was doing, what's left, and buttons to resume it or mark it done.</div>
@@ -136,6 +148,7 @@ const STATUS_LABEL = { "needs-you": "needs you", working: "working", unfinished:
 let rows = new Map();
 let marks = new Map();
 let scanAt = null;
+let selected = new Set();
 let filter = "all";
 let db = null;
 let doneOpen = false;
@@ -176,7 +189,9 @@ function resumeCmd(r) {
 async function copy(text, btn) {
   try { await navigator.clipboard.writeText(text); flash(btn, "Copied"); }
   catch (e) {
-    const code = btn.closest(".row").querySelector("code.cmd");
+    const row = btn.closest(".row");
+    const code = row && row.querySelector("code.cmd");
+    if (!code) { showNotice(text); flash(btn, "Shown above — copy it"); return; }
     if (code) { code.hidden = false; const rg = document.createRange(); rg.selectNodeContents(code); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(rg); }
     flash(btn, "Selected — press ⌘C");
   }
@@ -199,7 +214,13 @@ function showNotice(msg) { const n = $("notice"); n.textContent = msg; n.hidden 
 
 function card(r) {
   const s = effective(r);
+  let pick = null;
+  if (canReopen(r)) {
+    pick = el("input", { type: "checkbox", class: "pick", id: "pick-" + r.id, "aria-label": "Select to reopen", checked: selected.has(r.id) });
+    pick.addEventListener("change", () => { pick.checked ? selected.add(r.id) : selected.delete(r.id); updateReopen(); });
+  }
   const top = el("div", { class: "top" },
+    pick,
     el("span", { class: "chip", "data-s": s, text: STATUS_LABEL[s] || s }),
     el("span", { class: "title", text: r.title || "Untitled session" }),
   );
@@ -231,7 +252,37 @@ function card(r) {
   return el("article", { class: "row" + (s === "done" ? " isdone" : ""), "data-id": r.id }, top, metaLine, summary, next, actions, code);
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+function canReopen(r) { return !r.alive && effective(r) !== "done" && UUID_RE.test(r.id); }
+function updateReopen() {
+  const box = $("reopen");
+  const candidates = [...rows.values()].filter(canReopen);
+  for (const id of [...selected]) if (!candidates.some((r) => r.id === id)) selected.delete(id);
+  box.hidden = candidates.length === 0;
+  if (box.hidden) return;
+  const picked = candidates.filter((r) => selected.has(r.id));
+  const t = $("reopen-text");
+  t.replaceChildren(el("b", { text: candidates.length + " unfinished sessions aren't running." }),
+    document.createTextNode(picked.length ? " " + picked.length + " selected." : " Tick the ones to reopen."));
+  const go = $("reopen-go");
+  go.textContent = picked.length ? "Reopen " + picked.length : "Reopen selected";
+  go.classList.toggle("off", !picked.length);
+  go.href = picked.length ? "claude-session://multi/?s=" + picked.map((r) => (r.account === "scriptura" ? "scriptura" : "personal") + ":" + r.id).join(",") : "#";
+  go.title = picked.length > 8 ? "Each session opens its own Ghostty window and uses memory" : "";
+  $("reopen-copy").disabled = !picked.length;
+}
+$("sel-all").addEventListener("click", () => {
+  for (const r of rows.values()) if (canReopen(r) && (filter === "all" || r.account === filter)) selected.add(r.id);
+  render();
+});
+$("sel-none").addEventListener("click", () => { selected.clear(); render(); });
+$("reopen-copy").addEventListener("click", (e) => {
+  const ids = [...selected].join(",");
+  if (ids) copy("reboot-restore reopen --ids " + ids, e.currentTarget);
+});
+
 function render() {
+  updateReopen();
   const board = $("board");
   const visible = [...rows.values()].filter((r) => filter === "all" || r.account === filter);
   const counts = $("counts");

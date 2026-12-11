@@ -67,6 +67,10 @@ It prints three sections and a verdict:
   (vim/nvim/nano/…) but **cannot** see GUI editors (VS Code, Zed) — always tell
   them to eyeball open editor windows.
 
+## Actually rebooting
+
+This skill only answers "is it safe?". When Alex wants to go ahead and reboot, restart or shut down, use the `session-board` skill's **Reboot** section: it runs `reboot-restore`, which saves every open Claude session first so he can reopen them from the session board after login. Don't restart the Mac any other way.
+
 ## Notes & limits
 
 - macOS system **bash is 3.2** — the script is written to that (no `mapfile`).

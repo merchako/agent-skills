@@ -12,12 +12,13 @@ Subcommands
         Print a compact digest of every session that needs a fresh
         assessment (new, or active since the previous snapshot). Claude
         reads it and writes ASSESS.
-  build SCAN ASSESS OUT [--prev PREV] [--marks MARKSDIR]
+  build SCAN ASSESS OUT [--prev PREV] [--marks MARKSDIR] [--closing]
         Write the new snapshot document to OUT and print its doc id.
         Sessions without a new assessment keep the previous one. Sessions
         from the previous snapshot that are no longer running stay on the
         board (alive: false) until they're done; done ones that stopped
-        running drop off after 7 days.
+        running drop off after 7 days. --closing (right before a reboot)
+        marks every row not running, so the board is right after login.
 
 SCAN     scan.py output
 PREV     the previous scans/<id> doc (ArtifactData query with out_dir)
@@ -76,6 +77,8 @@ def plan(args):
 def build(args):
     prev = load_prev(opt(args, "--prev"))
     marks_dir = opt(args, "--marks")
+    closing = "--closing" in args
+    args = [a for a in args if a != "--closing"]
     scan_path, assess_path, out_path = args
     scan = json.loads(Path(scan_path).read_text())
     assess = json.loads(Path(assess_path).read_text()) if Path(assess_path).exists() else {}
@@ -113,6 +116,12 @@ def build(args):
         row["alive"] = False
         row["closedAt"] = p.get("closedAt") or now.isoformat()
         rows[sid] = row
+    if closing:  # about to reboot: every session is about to stop
+        for row in rows.values():
+            if row.get("alive"):
+                row["alive"] = False
+                row["closedAt"] = now.isoformat()
+                row["closedBy"] = "reboot"
     # Drop finished history: done (clean /done or marked) and not running for a week.
     for sid in list(rows):
         row = rows[sid]

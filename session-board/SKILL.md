@@ -1,6 +1,6 @@
 ---
 name: session-board
-description: Keep Alex's board of open Claude Code CLI sessions up to date. An open session means unfinished work, so the board lists every running session (both Claude profiles) with a status guess, what it was doing, what's left, and one-click Resume / Mark done. Rows survive a reboot until they're done. Use when Alex says "session board", "which sessions do I have open", "update/refresh the board", "track my sessions", before a reboot, or after a reboot to see what to pick back up.
+description: Keep Alex's board of open Claude Code CLI sessions (both Claude profiles) up to date, and reboot the Mac without losing them. An open session means unfinished work, so the board lists each one with a status guess, what it was doing, what's left, and Resume / Open in Claude.app / Mark done; after a reboot Alex ticks which to reopen. Use when Alex says "session board", "which sessions do I have open", "refresh the board", "track my sessions", and whenever he wants to reboot, restart or shut down the Mac ("reboot", "restart my computer", "reboot and keep my sessions") — this skill owns the reboot command, `reboot-restore`.
 ---
 
 # Session board
@@ -42,15 +42,19 @@ D=~/.local/state/session-board; S=~/Developer/agent-skills/session-board/scripts
 7. Prune: if more than 10 `scans` docs exist (`list` on `scans`), delete the oldest with a `batch` of `delete` entries, each `if_version: 1` (scans are never updated).
 8. Report in one or two lines: counts by status, plus anything newly `needs-you`. Link the board.
 
-## Reboot and reopen
+## Reboot
 
-When Alex wants to reboot ("reboot and keep my sessions", "restart and reopen everything"):
+When Alex wants to reboot or restart the Mac, use this; it's the reboot command. Run it from a **personal-profile** session (see Notes); from a Scriptura session, tell Alex to ask in a personal one.
 
-1. Refresh the board (above), so its summaries are current.
-2. Run `reboot-restore reboot --yes --skip <ids>`, where `<ids>` are the comma-separated session ids whose `marks/` doc (from the refresh) has `done: true`, so sessions Alex marked done don't reopen. It saves every running CLI session without a clean `/done` to `$D/reopen.json` and runs `reboot-check`. It stops if a process is mid-write; `--force` overrides that, only on Alex's say-so. Otherwise it detaches, waits 10 s, ends the Claude sessions with SIGTERM (this one included), and asks macOS to restart. Tell Alex this before running it, because this session ends too.
-3. At login, the `com.merc.session-restore` LaunchAgent runs `reboot-restore restore`. After 20 s it opens each saved session through its `claude-session://cli/...` link (one Ghostty window each, right profile and folder), then moves the manifest to `$D/restored/`. A manifest over 24 h old is archived without reopening.
+1. Tell Alex up front: this session ends too, and nothing reopens on its own. After login he picks what to reopen on the board.
+2. Refresh the board (above), building with `--closing` in step 5, so after login every row already reads "not running" and gets a reopen checkbox.
+3. Run `reboot-restore reboot --yes --skip <ids>`. `<ids>` is the comma-separated session ids whose `marks/` doc (fetched in the refresh) has `done: true`. It saves every running CLI session without a clean `/done` to `$D/reopen.json` as a backup list, then runs `reboot-check`. If a process is mid-write it stops and removes the list; pass `--force` only on Alex's say-so. Otherwise it detaches, waits 10 s, ends the Claude sessions with SIGTERM (this one included), and asks macOS to restart. Apps with unsaved work, or a Ghostty tab running another program, may still ask before quitting.
 
-Alex can also run `reboot-restore reboot` himself in a terminal; without `--yes` it asks first. `--dry-run` saves, checks and removes the manifest without restarting. Install or reinstall the command and agent with `bash launchd/install.sh`. The agent is registered in the vault's `Meta/Background Jobs.md`. Log: `~/Library/Logs/session-restore.log`.
+`--dry-run` does everything but the restart and removes the list. Alex can also run `reboot-restore reboot` in a terminal (it asks first), but then the board isn't refreshed with `--closing`; the rows still say "open" until the next refresh.
+
+## After a reboot
+
+The board has a **Reopen** bar listing the unfinished sessions that aren't running, with a checkbox on each row. **Reopen N** sends one `claude-session://multi/?s=<account>:<uuid>,...` link; the handler resumes each in its own Ghostty window, under the right profile and in the right folder. **Copy command** gives `reboot-restore reopen --ids <ids>` for when the link doesn't fire from the page. `reboot-restore reopen` with no ids reopens the whole saved list, so run it only when Alex asks for all of them. When Alex asks "what was I working on" after a reboot, refresh the board and point him to it.
 
 ## Notes
 
@@ -58,5 +62,7 @@ Alex can also run `reboot-restore reboot` himself in a terminal; without `--yes`
 
 - **Resume links.** `claude-session://cli/<account>/<id>` is handled by `~/Applications/Claude Session Link.app` (vault `Scripts/claude-session-link/`). It resumes the session in Ghostty under the right profile. Custom-scheme links may not open from inside the artifact frame, so the page also has **Copy command** (`cd '<cwd>' && [CLAUDE_CONFIG_DIR=~/.claude-scriptura] claude --resume <id>`).
 - **Running sessions.** Resuming a session that's still open starts a second process on the same transcript. Alex should switch to its Ghostty tab instead; the row shows the tab name.
-- **Before a reboot.** `reboot-check` covers what a reboot interrupts. Refresh this board right before rebooting, so every unfinished session is recorded while its process is still alive.
+- **Both profiles.** `scan.py` reads `~/.claude` and `~/.claude-scriptura`, so the board covers both. The board artifact belongs to the personal claude.ai account, though, and the Scriptura profile's Artifact tools sign in as Scriptura, so only a personal-profile session can refresh the board. `scan.py` and `reboot-restore` work from either.
+- **Reopen at login is off on purpose.** Alex chooses what to reopen; there's no login agent.
+- **Install the command:** `ln -sf ~/Developer/agent-skills/session-board/scripts/reboot_restore.py ~/.local/bin/reboot-restore`. Log: `~/Library/Logs/session-restore.log`.
 - If the board URL above stops working, publish `assets/board.html` as a new artifact with `capabilities: {db: {}}`, run a refresh with no `--prev`, and update the URL here.
