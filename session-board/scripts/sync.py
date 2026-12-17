@@ -19,6 +19,13 @@ Subcommands
         board (alive: false) until they're done; done ones that stopped
         running drop off after 7 days. --closing (right before a reboot)
         marks every row not running, so the board is right after login.
+  ops   SNAPSHOT [--ids ID,ID,...] [--max N]
+        Print the ready-to-paste db_write `ops` array (minified JSON) for the
+        snapshot written by build, with every field of every row intact. Use it
+        instead of retyping rows: the db tool takes inline data only, and
+        hand-trimmed rows once dropped `web`/`tabName` from the board.
+        --ids limits to those sessions; --max keeps the N rows with the newest
+        lastActivity (rows left out still show from older scans).
 
 SCAN     scan.py output
 PREV     the previous scans/<id> doc (ArtifactData query with out_dir)
@@ -137,8 +144,27 @@ def build(args):
                       "unassessed": unassessed}, indent=1))
 
 
+def ops(args):
+    ids = opt(args, "--ids")
+    mx = opt(args, "--max")
+    doc = json.loads(Path(args[0]).read_text())
+    rows = doc["sessions"]
+    if ids:
+        keep = set(ids.split(","))
+        rows = {k: v for k, v in rows.items() if k in keep or k[:8] in keep}
+    if mx:
+        order = sorted(rows, key=lambda k: rows[k].get("lastActivity") or "", reverse=True)[: int(mx)]
+        rows = {k: rows[k] for k in order}
+    stamp = datetime.fromisoformat(doc["at"]).astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    missing = [k[:8] for k, v in rows.items() if not v.get("resume") or not v.get("web")]
+    if missing:
+        print("note: no resume/web link on " + ", ".join(missing) + " (fine if Remote Control was off)", file=sys.stderr)
+    op = {"op": "set", "path": "scans/" + stamp, "data": {"at": doc["at"], "sessions": rows}}
+    print(json.dumps([op], ensure_ascii=False, separators=(",", ":")))
+
+
 if __name__ == "__main__":
     a = sys.argv[1:]
-    if not a or a[0] not in ("plan", "build"):
+    if not a or a[0] not in ("plan", "build", "ops"):
         sys.exit(__doc__)
-    (plan if a[0] == "plan" else build)(a[1:])
+    {"plan": plan, "build": build, "ops": ops}[a[0]](a[1:])

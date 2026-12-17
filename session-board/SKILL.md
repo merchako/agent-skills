@@ -10,7 +10,7 @@ State folder: `~/.local/state/session-board/` (call it `$D`).
 
 ## How the data is laid out
 
-- `scans/<YYYYMMDDTHHMMSSZ>`: one write-once snapshot per refresh, `{at, sessions: {<sessionId>: row}}`. The page shows the newest. Never update one, so no write ever needs a version pin.
+- `scans/<YYYYMMDDTHHMMSSZ>`: one write-once snapshot per refresh, `{at, sessions: {<sessionId>: row}}`. The page shows the newest and merges rows that appear only in the last 10 scans into a collapsed "Old sessions" group. A toolbar filters everything by status, scope and account, a side rail lists every session, and a checkbox on every card feeds one selection bar (Reopen, Copy reopen command, Mark done). Rows missing fields in the newest scan are filled field by field from older scans, but still publish every field (`web`, `tabName`, `app`, `resume`) on every row of each scan. Never update one, so no write ever needs a version pin.
 - `marks/<sessionId>`: `{done, at}`. Only the page's **Mark done** button writes these. Never write or delete them yourself.
 
 A row's `status` is your judgment, one of:
@@ -39,6 +39,7 @@ D=~/.local/state/session-board; S=~/Developer/agent-skills/session-board/scripts
 4. Assess: write `$D/assess.json` as `{"<8-char id>": [status, summary, next]}` for every session in the digest, and nothing else. When the digest isn't enough, read the tail of the session's `transcript` path from `scan.json`.
 5. Build: `python3 $S/sync.py build $D/scan.json $D/assess.json $D/snapshot.json --prev $P --marks $D/m/marks`. It prints `doc_id`. Rows from the previous snapshot that stopped running stay on the board (`alive: false`) until they're done. Done rows that stopped running drop off after 7 days.
 6. Publish: `ArtifactData` `set` on `scans`, `doc_id` from step 5, `file_path: $D/snapshot.json`.
+    - If `ArtifactData` isn't available (the `claude-artifacts` MCP has `db_query`, `db_list`, `db_write` instead, with no `out_dir` or `file_path`): use the last `$D/snapshot.json` as `--prev` (it holds every row; the board's own newest scan may hold only a few), `db_list` marks and write them to `$D/m/marks/` yourself, and publish with `python3 $S/sync.py ops $D/snapshot.json [--max N | --ids ...]`. Paste its output into `db_write` `ops` **verbatim**. Never retype or trim rows by hand: that once dropped `web` and `tabName` from the board. The page fills missing fields from older scans, but only for sessions that appear in them.
 7. Prune: if more than 10 `scans` docs exist (`list` on `scans` with `out_dir: $D/all`, so the contents stay out of context), delete the oldest with a `batch` of `delete` entries, each `if_version: 1` (scans are never updated).
 8. Report in one or two lines: counts by status, plus anything newly `needs-you`. Link the board.
 
