@@ -278,7 +278,7 @@ main > section:first-child { margin-top: 16px; }
         <div class="menu info" id="info-pop" role="dialog" aria-labelledby="info-h" tabindex="-1" hidden>
           <div class="info-head"><h2 id="info-h">About this board</h2><button type="button" class="btn" id="info-close">Close</button></div>
           <h3>What this is</h3>
-          <p>Claude Code CLI sessions on this Mac, both profiles. Each row is a CLI session found at the last scan, or kept from an earlier one. It is a snapshot, not live: it only changes when the session-board skill runs (say "refresh the board"). Sessions can change after the scan, so refresh before closing anything.</p>
+          <p>Claude Code CLI sessions on this Mac, both profiles. Each row is a CLI session found at the last scan, or kept from an earlier one. It is a snapshot, not live: it only changes when you run <b>/sessions snapshot</b> (or <b>/sessions save</b>). Sessions can change after the scan, so take a new snapshot before closing anything.</p>
           <h3>Scanned N ago</h3>
           <p>The age of the snapshot. Running or not running, status and the text on each card are as of that moment.</p>
           <h3>Status</h3>
@@ -300,7 +300,7 @@ main > section:first-child { margin-top: 16px; }
           <h3>Nothing is applied for you</h3>
           <p>This board only opens links, copies text and saves your Mark done notes. It never sends a message to a session, so nothing a session was waiting on gets sent, approved or committed for you. Reopen only starts the session again; it doesn't send a prompt. Gmail drafts, committed files and unsent emails stay as they are until you act.</p>
           <h3>Closing a tab</h3>
-          <p>Closing a terminal tab ends that Claude process. A turn in progress stops, and so do background commands, subagents and scheduled /loop runs it started. What it already saved stays: files, commits, pushes, Gmail drafts, launchd jobs. Resume continues from the last completed message; background jobs are not restarted. The board can't see background jobs, subagents or scheduled runs, so a session that looked idle can still have some: check its tab (/tasks) or refresh the board before closing.</p>
+          <p>Closing a terminal tab ends that Claude process. A turn in progress stops, and so do background commands, subagents and scheduled /loop runs it started. What it already saved stays: files, commits, pushes, Gmail drafts, launchd jobs. Resume continues from the last completed message; background jobs are not restarted. The board can't see background jobs, subagents or scheduled runs, so a session that looked idle can still have some: check its tab (/tasks) or take a new snapshot before closing.</p>
           <h3>Old sessions</h3>
           <p>A collapsed group of rows that are not running and are done or quiet for 7+ days, or that dropped out of the newest snapshot. Filters and the session list on the left still include them. Rows that need you stay out of it unless they dropped out of the newest snapshot.</p>
           <h3>Selecting</h3>
@@ -328,7 +328,7 @@ main > section:first-child { margin-top: 16px; }
       <nav id="side-body" aria-label="Session index" hidden></nav>
     </aside>
     <main id="board">
-      <div class="empty" id="placeholder">Sessions appear here after Claude runs the <b>session-board</b> skill. Each one shows what it was doing, what's left, and buttons to resume it or mark it done.</div>
+      <div class="empty" id="placeholder">Sessions appear here after Claude runs <b>/sessions snapshot</b>. Each one shows what it was doing, what's left, and buttons to resume it or mark it done.</div>
     </main>
   </div>
   <div class="sr" id="live" role="status" aria-live="polite"></div>
@@ -592,7 +592,7 @@ $("sel-none").addEventListener("click", () => { selected.clear(); render(); });
 $("reopen-go").addEventListener("click", (e) => { if (e.currentTarget.classList.contains("off")) e.preventDefault(); });
 $("reopen-copy").addEventListener("click", (e) => {
   const ids = [...selected].filter((id) => canReopen(rows.get(id))).join(",");
-  if (ids) copy("reboot-restore reopen --ids " + ids, e.currentTarget);
+  if (ids) copy("sessions reopen --ids " + ids, e.currentTarget);
 });
 $("bulk-done").addEventListener("click", async (e) => {
   if (!db) return;
@@ -863,7 +863,7 @@ for (const b of document.querySelectorAll("[data-f]")) {
       }
       rows = merged;
       if (!snap.metadata.fromCache) { loaded = true; clearTimeout(timer); showNotice(""); }
-      if (loaded && !rows.size) $("placeholder") && ($("placeholder").textContent = "No sessions tracked yet. Ask Claude to refresh the session board.");
+      if (loaded && !rows.size) $("placeholder") && ($("placeholder").textContent = "No sessions tracked yet. Ask Claude to run /sessions snapshot.");
       render();
     }, (e) => {
       if (limit > 1) { // history read failed: fall back to the newest scan only

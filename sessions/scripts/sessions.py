@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Save the open Claude CLI sessions, reboot, and reopen them on request.
+"""Save the open Claude CLI sessions, reboot or shut down, and reopen them on request.
 
-  reboot-restore reboot [--yes] [--force] [--dry-run] [--skip ID,ID,...]
+  sessions board
+      Open the session board page in the browser.
+  sessions reboot|shutdown [--yes] [--force] [--dry-run] [--skip ID,ID,...]
       1. Save every running interactive Claude CLI session (both profiles)
          that hasn't ended with a clean /done, and isn't in --skip (full ids or
          8-char prefixes: the board's marked-done rows), to
@@ -9,13 +11,20 @@
       2. Run reboot-check; stop if a mid-write process is running (unless --force).
       3. Ask for confirmation (skip with --yes), then, in a detached process:
          wait 10 s, end those Claude sessions cleanly (SIGTERM), and ask macOS
-         to restart (System Events, so apps can still save or object).
-  reboot-restore reopen [--ids ID,ID,...]
+         to restart or shut down (System Events, so apps can still save or object).
+  sessions reopen [--ids ID,ID,...]
       Resume sessions now, one Ghostty window each: the given ids (the
       handler finds each one's profile and folder), or else everything in the
       last saved manifest. Nothing reopens on its own after a reboot; Alex
       picks what to reopen on the session board.
 
+The board snapshot (what /sessions snapshot does) needs Claude to assess each
+session, so it is a skill action only; this command has no snapshot verb.
+Run it bare, `sessions reboot` skips the snapshot, so the board's rows still
+say "open" until the next one. Prefer `/sessions reboot` in a personal-profile
+Claude session.
+
+Old name: reboot-restore (kept as a symlink to this file).
 Log: ~/Library/Logs/session-restore.log
 """
 import json
@@ -32,6 +41,7 @@ HERE = Path(__file__).resolve().parent
 STATE = Path.home() / ".local/state/session-board"
 MANIFEST = STATE / "reopen.json"
 LOG = Path.home() / "Library/Logs/session-restore.log"
+BOARD_URL = "https://claude.ai/artifact/CvrLKw4YC9TzAPmWHQnLj2"
 REBOOT_CHECK = Path.home() / "Developer/agent-skills/reboot-check/scripts/reboot-check.sh"
 
 
@@ -70,7 +80,7 @@ def save_manifest(skip=()):
     return manifest, len(scan) - len(keep)
 
 
-def detach_and_restart(pids):
+def detach_and_restart(pids, action="restart"):
     """Fork a child in its own session so ending Claude (our likely parent) can't take it down."""
     if os.fork() > 0:
         return
@@ -95,12 +105,14 @@ def detach_and_restart(pids):
     left = [p for p in pids if alive(p)]
     if left:
         log(f"still running after 20 s: {left}")
-    log("asking macOS to restart")
-    subprocess.run(["osascript", "-e", 'tell application "System Events" to restart'])
+    log(f"asking macOS to {action}")
+    verb = "restart" if action == "restart" else "shut down"
+    subprocess.run(["osascript", "-e", f'tell application "System Events" to {verb}'])
     os._exit(0)
 
 
-def cmd_reboot(args):
+def cmd_reboot(args, action="restart"):
+    word = "restart" if action == "restart" else "shut down"
     skip = set()
     if "--skip" in args:
         skip = {s.strip() for s in args[args.index("--skip") + 1].split(",") if s.strip()}
@@ -113,27 +125,27 @@ def cmd_reboot(args):
         print(verdict.strip())
         if "WAIT" in verdict and "--force" not in args:
             MANIFEST.unlink()
-            print("\nNot restarting: something is mid-write. Let it finish, or rerun with --force.")
-            log("reboot aborted: reboot-check said WAIT")
+            print(f"\nNot going to {word}: something is mid-write. Let it finish, or rerun with --force.")
+            log(f"{action} aborted: reboot-check said WAIT")
             return 1
     if "--dry-run" in args:
         MANIFEST.unlink()
-        print("\nDry run: not restarting, and the manifest was removed again.")
+        print(f"\nDry run: not going to {word}, and the manifest was removed again.")
         return 0
     if "--yes" not in args:
         if not sys.stdin.isatty():
             MANIFEST.unlink()
             print("\nNo terminal to confirm in. Rerun with --yes.")
             return 1
-        if input(f"\nEnd {n} Claude sessions and restart? [y/N] ").strip().lower() != "y":
+        if input(f"\nEnd {n} Claude sessions and {word}? [y/N] ").strip().lower() != "y":
             MANIFEST.unlink()
             print("Cancelled.")
             return 1
     pids = [s["pid"] for s in manifest["sessions"] if s.get("pid")]
-    log(f"reboot requested: {n} sessions saved")
-    print(f"\nIn 10 s: ending {n} Claude sessions, then restarting. Reopen them from the session board after login.")
+    log(f"{action} requested: {n} sessions saved")
+    print(f"\nIn 10 s: ending {n} Claude sessions, then asking macOS to {word}. Reopen them from the session board after login.")
     print("Apps with unsaved work (or a Ghostty tab running something else) may still ask before quitting.")
-    detach_and_restart(pids)
+    detach_and_restart(pids, action)
     return 0
 
 
@@ -165,9 +177,14 @@ def cmd_reopen(args):
 
 def main():
     a = sys.argv[1:]
-    if not a or a[0] not in ("reboot", "reopen"):
+    cmds = ("board", "reboot", "shutdown", "reopen")
+    if not a or a[0] not in cmds:
         sys.exit(__doc__)
-    sys.exit(cmd_reboot(a[1:]) if a[0] == "reboot" else cmd_reopen(a[1:]))
+    if a[0] == "board":
+        sys.exit(subprocess.run(["open", BOARD_URL]).returncode)
+    if a[0] == "reopen":
+        sys.exit(cmd_reopen(a[1:]))
+    sys.exit(cmd_reboot(a[1:], "restart" if a[0] == "reboot" else "shut down"))
 
 
 if __name__ == "__main__":

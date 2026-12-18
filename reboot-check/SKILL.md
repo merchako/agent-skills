@@ -69,7 +69,7 @@ It prints three sections and a verdict:
 
 ## Actually rebooting
 
-This skill only answers "is it safe?". When Alex wants to go ahead and reboot, restart or shut down, use the `session-board` skill's **Reboot** section: it runs `reboot-restore`, which saves every open Claude session first so he can reopen them from the session board after login. Don't restart the Mac any other way.
+This skill only answers "is it safe?". When Alex wants to go ahead and reboot, restart or shut down, use the `sessions` skill's **Reboot and shutdown** section (`/sessions reboot`, `/sessions shutdown`): it runs `sessions reboot` / `sessions shutdown`, which saves every open Claude session first so he can reopen them from the session board after login. Don't restart the Mac any other way.
 
 ## Notes & limits
 
