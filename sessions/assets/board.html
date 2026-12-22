@@ -81,8 +81,19 @@ h2 .hint { text-transform: none; letter-spacing: 0; font-weight: 400; color: var
 .row > .title { grid-row: 2; }
 .row > .summary { grid-row: 3; }
 .row > .next { grid-row: 4; }
-.row > .actions { grid-row: 5; }
-.row > code.cmd { grid-row: 6; margin-top: var(--s2); }
+.row > .note, .row > .note-edit { grid-row: 5; }
+.row > .actions { grid-row: 6; }
+.row > code.cmd { grid-row: 7; margin-top: var(--s2); }
+/* Alex's note to the agent: quoted, left rule, so it never reads as Claude's own summary. */
+.note { margin: var(--s2) 0 0; max-width: 72ch; font-size: 14px; overflow-wrap: anywhere; white-space: pre-wrap; border-left: 3px solid var(--accent); padding: 2px 0 2px var(--s3); color: var(--fg); }
+.note .nl { font: 600 11px var(--font); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin-right: var(--s2); }
+.note .nt { color: var(--muted); font-size: 12.5px; margin-left: var(--s2); }
+.note a { color: var(--accent); }
+.note-edit { margin-top: var(--s2); display: grid; gap: var(--s2); max-width: 72ch; }
+.note-edit textarea { font: 14px/1.45 var(--font); color: var(--fg); background: var(--bg); border: 1px solid var(--line-strong); border-radius: 8px; padding: var(--s2) var(--s3); min-height: 72px; resize: vertical; width: 100%; box-sizing: border-box; }
+.note-edit textarea:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.note-edit .ne-bar { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; }
+.note-edit .ne-hint { color: var(--muted); font-size: 12.5px; }
 .row.isdone { opacity: 0.72; }
 /* Whole-card response to hover or focus inside: border and background shift, buttons stay as they are. */
 .row:hover, .row:focus-within { border-color: var(--line-strong); background: color-mix(in srgb, var(--fg) 2.5%, var(--surface)); box-shadow: 0 1px 3px rgb(0 0 0 / 0.08); }
@@ -296,9 +307,10 @@ main > section:first-child { margin-top: 16px; }
             <dt>Claude.app</dt><dd>Opens the session in the desktop app. It only works live while the CLI session is running; after a reboot the app shows history until you resume it. The app is signed in to one account at a time. Use the App menu to say which; the page can't detect it. Rows from the other account show claude.ai instead.</dd>
             <dt>claude.ai</dt><dd>Opens the session on the web. Works for either account, when the row has a web link.</dd>
             <dt>Mark done</dt><dd>Hides this row from the active list and keeps it out of Reopen. It only saves a note on this board; it doesn't close, stop or change the session or its transcript. A done row that isn't running sits in Old sessions and drops off the board after 7 days. It stays marked even if you resume the session later; Undo done brings it back.</dd>
+            <dt>Add note</dt><dd>A note for the agent, saved on this board: how done a session is, a link to the email that closed it, what's left. The next <b>/sessions snapshot</b> reads it and updates the card's status and text to match. Links in it are clickable.</dd>
           </dl>
           <h3>Nothing is applied for you</h3>
-          <p>This board only opens links, copies text and saves your Mark done notes. It never sends a message to a session, so nothing a session was waiting on gets sent, approved or committed for you. Reopen only starts the session again; it doesn't send a prompt. Gmail drafts, committed files and unsent emails stay as they are until you act.</p>
+          <p>This board only opens links, copies text and saves your Mark done marks and notes. It never sends a message to a session, so nothing a session was waiting on gets sent, approved or committed for you. Reopen only starts the session again; it doesn't send a prompt. Gmail drafts, committed files and unsent emails stay as they are until you act.</p>
           <h3>Closing a tab</h3>
           <p>Closing a terminal tab ends that Claude process. A turn in progress stops, and so do background commands, subagents and scheduled /loop runs it started. What it already saved stays: files, commits, pushes, Gmail drafts, launchd jobs. Resume continues from the last completed message; background jobs are not restarted. The board can't see background jobs, subagents or scheduled runs, so a session that looked idle can still have some: check its tab (/tasks) or take a new snapshot before closing.</p>
           <h3>Old sessions</h3>
@@ -356,6 +368,7 @@ const STATUS_LABEL = { "needs-you": "needs you", working: "working", unfinished:
 
 let rows = new Map();
 let marks = new Map();
+let noteDrafts = new Map(); // sessionId -> text being edited; survives the 60 s re-render
 let scanAt = null;
 let selected = new Set();
 let filter = "all";
@@ -466,7 +479,7 @@ async function setDone(r, value, btn) {
   if (!db) return;
   btn.disabled = true;
   try {
-    await db.doc("marks/" + r.id).set({ done: value, at: new Date().toISOString() });
+    await db.doc("marks/" + r.id).set({ ...(marks.get(r.id) || {}), done: value, at: new Date().toISOString() });
   } catch (e) {
     btn.disabled = false;
     showNotice("Couldn't save that change (" + (e && e.code || "error") + "). Try again in a moment.");
@@ -480,6 +493,64 @@ function acctName(r) { return r.account === "scriptura" ? "Scriptura" : "Persona
 
 const NEXT_LEAD = { "needs-you": "Waiting on you: ", working: "In progress: ", unfinished: "Left to do: ", finished: "Optional follow-up: ", done: "Left: " };
 function toggleStatus(k) { statusSet.has(k) ? statusSet.delete(k) : statusSet.add(k); render(); }
+// ---- Notes to the agent: stored on marks/<id> as note + noteAt. The next snapshot reads them. ----
+function noteText(r) { const m = marks.get(r.id); return (m && m.note) || ""; }
+function linkify(text) { // plain text with bare http(s) URLs made clickable; nothing else is interpreted
+  const f = document.createDocumentFragment();
+  let last = 0;
+  for (const m of text.matchAll(/https?:\/\/[^\s<>"')\]]+/g)) {
+    f.append(document.createTextNode(text.slice(last, m.index)));
+    f.append(el("a", { href: m[0], target: "_blank", rel: "noopener", text: m[0] }));
+    last = m.index + m[0].length;
+  }
+  f.append(document.createTextNode(text.slice(last)));
+  return f;
+}
+async function saveNote(r, text, btn) {
+  if (!db) return;
+  btn.disabled = true;
+  const prev = marks.get(r.id) || {};
+  const doc = { ...prev, done: !!prev.done, at: prev.at || new Date().toISOString(), note: text.trim(), noteAt: new Date().toISOString() };
+  try {
+    await db.doc("marks/" + r.id).set(doc);
+    marks.set(r.id, doc);
+    noteDrafts.delete(r.id);
+    announce(text.trim() ? "Note saved. The next snapshot passes it to the agent." : "Note removed.");
+    render();
+    const c = $("card-" + r.id); if (c) c.focus({ preventScroll: true });
+  } catch (e) {
+    btn.disabled = false;
+    showNotice("Couldn't save the note (" + (e && e.code || "error") + "). Your text is still in the box; try again in a moment.");
+  }
+}
+function noteView(r) {
+  const t = noteText(r);
+  if (!t || noteDrafts.has(r.id)) return null;
+  const m = marks.get(r.id) || {};
+  return el("p", { class: "note" }, el("span", { class: "nl", text: "Your note" }), linkify(t), m.noteAt ? el("span", { class: "nt", text: ago(m.noteAt) }) : null);
+}
+function noteEditor(r) {
+  if (!noteDrafts.has(r.id)) return null;
+  const label = r.title || "Untitled session";
+  const ta = el("textarea", { id: "note-" + r.id, "aria-label": "Note to the agent about " + label, placeholder: "e.g. Done: sent the reply, https://mail.google.com/… Or: still need the receipt before closing." });
+  ta.value = noteDrafts.get(r.id);
+  ta.addEventListener("input", () => noteDrafts.set(r.id, ta.value));
+  const save = el("button", { type: "button", class: "btn primary", text: "Save note" });
+  const cancel = el("button", { type: "button", class: "btn quiet", text: "Cancel" });
+  save.addEventListener("click", () => saveNote(r, ta.value, save));
+  cancel.addEventListener("click", () => { noteDrafts.delete(r.id); render(); const c = $("card-" + r.id); if (c) c.focus({ preventScroll: true }); });
+  ta.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); saveNote(r, ta.value, save); }
+    if (e.key === "Escape") { e.preventDefault(); cancel.click(); }
+  });
+  const bar = el("div", { class: "ne-bar" }, save, cancel, el("span", { class: "ne-hint", text: "⌘↩ saves. The next snapshot reads it." }));
+  if (noteText(r)) {
+    const del = el("button", { type: "button", class: "btn quiet", text: "Remove note" });
+    del.addEventListener("click", () => saveNote(r, "", del));
+    bar.insertBefore(del, bar.lastChild);
+  }
+  return el("div", { class: "note-edit" }, ta, bar);
+}
 function card(r) {
   const s = effective(r);
   const k = statusKey(r);
@@ -545,6 +616,14 @@ function card(r) {
     actions.append(g);
   }
   const right = el("div", { class: "right" }, chip);
+  const hasNote = !!noteText(r);
+  const noteBtn = el("button", { type: "button", class: "btn quiet", "aria-label": (hasNote ? "Edit note: " : "Add note: ") + label, title: "Leave a note for the agent: how done it is, a link that closes it, what's left", text: hasNote ? "Edit note" : "Add note" });
+  noteBtn.addEventListener("click", () => {
+    noteDrafts.set(r.id, noteText(r));
+    render();
+    const t = $("note-" + r.id); if (t) { t.focus(); t.setSelectionRange(t.value.length, t.value.length); }
+  });
+  if (!noteDrafts.has(r.id)) right.append(noteBtn);
   const marked = isMarked(r);
   const doneBtn = el("button", { type: "button", class: "btn", "aria-label": (marked ? "Undo done: " : "Mark done: ") + label, text: marked ? "Undo done" : "Mark done" });
   doneBtn.addEventListener("click", () => setDone(r, !marked, doneBtn));
@@ -552,7 +631,7 @@ function card(r) {
   actions.append(right);
   const code = el("code", { class: "cmd", text: cmd, hidden: true });
 
-  return el("article", { class: "row" + (old ? " old" : s === "done" ? " isdone" : "") + (linkedId === r.id ? " linked" : ""), id: "card-" + r.id, "aria-labelledby": "title-" + r.id, tabindex: "-1", "data-id": r.id }, metaLine, pick, title, summary, next, actions, code);
+  return el("article", { class: "row" + (old ? " old" : s === "done" ? " isdone" : "") + (linkedId === r.id ? " linked" : ""), id: "card-" + r.id, "aria-labelledby": "title-" + r.id, tabindex: "-1", "data-id": r.id }, metaLine, pick, title, summary, next, noteView(r), noteEditor(r), actions, code);
 }
 
 // ---- Selection: one model for every row. Ticking only selects; the bar below says what each button does. ----
@@ -600,7 +679,7 @@ $("bulk-done").addEventListener("click", async (e) => {
   const targets = [...selected].map((id) => rows.get(id)).filter((r) => r && effective(r) !== "done");
   btn.disabled = true;
   const at = new Date().toISOString();
-  const res = await Promise.allSettled(targets.map((r) => db.doc("marks/" + r.id).set({ done: true, at })));
+  const res = await Promise.allSettled(targets.map((r) => db.doc("marks/" + r.id).set({ ...(marks.get(r.id) || {}), done: true, at })));
   targets.forEach((r, i) => { if (res[i].status === "fulfilled") selected.delete(r.id); });
   const bad = res.filter((x) => x.status === "rejected").length;
   if (bad) showNotice("Couldn't mark " + bad + " of " + targets.length + " done. They are still selected; try again in a moment.");
@@ -754,6 +833,7 @@ function oldSection(old) {
 
 function render() {
   const aid = document.activeElement && document.activeElement.id; // restored after the rebuild
+  const ae = document.activeElement, caret = ae && ae.tagName === "TEXTAREA" ? [ae.selectionStart, ae.selectionEnd, ae.scrollTop] : null;
   const board = $("board");
   const all = [...rows.values()];
   const visible = all.filter((r) => acctOk(r) && scopeOk(r, scope) && statusOk(r));
@@ -787,7 +867,7 @@ function render() {
   if (old.length) frag.append(oldSection(old));
   board.replaceChildren(frag);
   renderSide();
-  if (aid) { const n = document.getElementById(aid); if (n && n !== document.activeElement) n.focus({ preventScroll: true }); }
+  if (aid) { const n = document.getElementById(aid); if (n && n !== document.activeElement) { n.focus({ preventScroll: true }); if (caret && n.tagName === "TEXTAREA") { n.setSelectionRange(caret[0], caret[1]); n.scrollTop = caret[2]; } } }
 }
 addEventListener("resize", () => { renderToolbar(); renderSide(); });
 if (window.ResizeObserver) new ResizeObserver(() => document.documentElement.style.setProperty("--barh", $("bar").offsetHeight + "px")).observe($("bar"));
@@ -861,6 +941,7 @@ for (const b of document.querySelectorAll("[data-f]")) {
         if (!cur) { merged.set(id, { ...r, id, alive: false, hist: true }); continue; }
         for (const [k, v] of Object.entries(r)) if (!SKIP.has(k) && blank(cur[k]) && !blank(v)) cur[k] = v;
       }
+      for (const [id, r] of merged) if (r.boardOnly) merged.delete(id); // sessions that only ran /sessions
       rows = merged;
       if (!snap.metadata.fromCache) { loaded = true; clearTimeout(timer); showNotice(""); }
       if (loaded && !rows.size) $("placeholder") && ($("placeholder").textContent = "No sessions tracked yet. Ask Claude to run /sessions snapshot.");

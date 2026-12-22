@@ -77,12 +77,22 @@ def user_prompt(entry):
     return t
 
 
+# A prompt that only drives the session board: /sessions board|open|snapshot|save|reboot|shutdown|reopen
+# (or the old /session-board name), or a short reply such as "yes" to "want a snapshot?".
+BOARD_CMD = re.compile(r"^/(sessions|session-board|reboot-restore)\b", re.I)
+SHORT_OK = re.compile(r"^(y|yes|yep|yeah|sure|ok|okay|go|do it|please|snapshot|save|no|nope|thanks|thank you)[.! ]*$", re.I)
+
+
+def board_only_prompt(p):
+    return bool(BOARD_CMD.match(p) or SHORT_OK.match(p.strip()))
+
+
 def read_transcript(path):
     info = {
         "title": None, "firstPrompt": None, "lastPrompt": None, "prompts": 0,
         "lastAssistant": None, "awaySummary": None, "lastActivity": None,
         "ranDone": False, "doneClean": False, "endsWithToolUse": False,
-        "bridge": None,
+        "bridge": None, "boardOnly": None,
     }
     custom = ai = None
     last_kind = None  # "user" | "assistant" after the last real event
@@ -106,6 +116,10 @@ def read_transcript(path):
                 p = user_prompt(e)
                 if p:
                     info["prompts"] += 1
+                    if info["boardOnly"] is None:
+                        info["boardOnly"] = bool(BOARD_CMD.match(p))  # must start with /sessions
+                    elif not board_only_prompt(p):
+                        info["boardOnly"] = False
                     info["firstPrompt"] = info["firstPrompt"] or clip(p, 400)
                     info["lastPrompt"] = clip(p, 400)
                     if re.search(r"(^|\n)\s*/done", p):
@@ -134,6 +148,7 @@ def read_transcript(path):
                 m = re.search(r"claude\.ai/code/(session_[A-Za-z0-9]+)", line)
                 if m:
                     info["bridge"] = m.group(1)
+    info["boardOnly"] = bool(info["boardOnly"])
     info["title"] = custom or ai
     info["lastSpeaker"] = last_kind
     return info

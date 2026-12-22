@@ -5,13 +5,15 @@ The board's database holds two collections:
   scans/<id>   one write-once snapshot per refresh: {at, sessions: {sid: row}}
                (the page shows the newest; never updated, so never needs a
                version pin)
-  marks/<sid>  {done, at}, written only by the page's "Mark done" button
+  marks/<sid>  {done, at, note?, noteAt?}, written only by the page: "Mark done"
+               sets done; "Add note" sets Alex's note to the agent
 
 Subcommands
-  plan  SCAN [--prev PREV]
+  plan  SCAN [--prev PREV] [--marks MARKSDIR]
         Print a compact digest of every session that needs a fresh
-        assessment (new, or active since the previous snapshot). Claude
-        reads it and writes ASSESS.
+        assessment (new, active since the previous snapshot, or carrying a
+        note from Alex saved since then, running or not). Claude reads it
+        and writes ASSESS.
   build SCAN ASSESS OUT [--prev PREV] [--marks MARKSDIR] [--closing]
         Write the new snapshot document to OUT and print its doc id.
         Sessions without a new assessment keep the previous one. Sessions
@@ -40,7 +42,7 @@ from pathlib import Path
 
 SCAN_FIELDS = (
     "title", "account", "alive", "tabName", "lastActivity", "resume", "app", "web", "cwd",
-    "ranDone", "doneClean",
+    "ranDone", "doneClean", "boardOnly",
 )
 KEEP_DONE_DAYS = 7
 
@@ -55,18 +57,48 @@ def opt(args, name):
 
 
 def load_prev(path):
+    return load_prev_doc(path).get("sessions", {})
+
+
+def load_prev_doc(path):
     if not path or not Path(path).exists():
         return {}
-    return json.loads(Path(path).read_text()).get("sessions", {})
+    return json.loads(Path(path).read_text())
+
+
+def load_marks(marks_dir):
+    marks = {}
+    if marks_dir and Path(marks_dir).is_dir():
+        for f in Path(marks_dir).glob("*.json"):
+            try:
+                m = json.loads(f.read_text())
+            except json.JSONDecodeError:
+                continue
+            marks[m.get("id") or f.stem] = m.get("data", m) if isinstance(m.get("data"), dict) else m
+    return marks
+
+
+def new_note(mark, since):
+    """Alex's note text if he saved it after `since` (the previous snapshot), else None."""
+    if not mark or not mark.get("note"):
+        return None
+    return mark["note"] if not since or (mark.get("noteAt") or "") > since else None
 
 
 def plan(args):
-    prev = load_prev(opt(args, "--prev"))
+    prev_doc = load_prev_doc(opt(args, "--prev"))
+    prev = prev_doc.get("sessions", {})
+    since = prev_doc.get("at")
+    marks = load_marks(opt(args, "--marks"))
     scan = json.loads(Path(args[0]).read_text())
+    seen = {r["id"] for r in scan}
     n = 0
     for r in scan:
+        if r.get("boardOnly") and not r.get("isThisSession"):
+            continue
         p = prev.get(r["id"])
-        if p and p.get("summary") and p.get("lastActivity") == r.get("lastActivity") and not r.get("isThisSession"):
+        note = new_note(marks.get(r["id"]), since)
+        if not note and p and p.get("summary") and p.get("lastActivity") == r.get("lastActivity") and not r.get("isThisSession"):
             continue
         n += 1
         flag = "DONE" if r.get("doneClean") else ("ran /done, then more" if r.get("ranDone") else "")
@@ -78,6 +110,17 @@ def plan(args):
         print(f"  last>  {(r.get('lastPrompt') or '')[:200]}")
         print(f"  recap: {(r.get('awaySummary') or '')[:320]}")
         print(f"  reply: …{(r.get('lastAssistant') or '')[-320:]}")
+        if note:
+            print(f"  ALEX'S NOTE: {note}")
+    # Closed sessions (kept from the previous snapshot) that got a new note.
+    for sid, p in prev.items():
+        note = new_note(marks.get(sid), since)
+        if sid in seen or not note:
+            continue
+        n += 1
+        print(f"## {sid[:8]} {p.get('account')} not running last={(p.get('lastActivity') or '')[:16]} | {p.get('title')}")
+        print(f"  previous: [{p.get('status')}] {p.get('summary')} | next: {p.get('next')}")
+        print(f"  ALEX'S NOTE: {note}")
     print(f"\n{n} of {len(scan)} sessions need an assessment.", file=sys.stderr)
 
 
@@ -89,17 +132,14 @@ def build(args):
     scan_path, assess_path, out_path = args
     scan = json.loads(Path(scan_path).read_text())
     assess = json.loads(Path(assess_path).read_text()) if Path(assess_path).exists() else {}
-    marks = {}
-    if marks_dir and Path(marks_dir).is_dir():
-        for f in Path(marks_dir).glob("*.json"):
-            try:
-                marks[f.stem] = json.loads(f.read_text())
-            except json.JSONDecodeError:
-                pass
+    marks = load_marks(marks_dir)
     now = datetime.now(timezone.utc)
     rows, unassessed = {}, []
+    board_only = {r["id"] for r in scan if r.get("boardOnly") and not r.get("isThisSession")}
     for r in scan:
         sid = r["id"]
+        if r.get("boardOnly") and not r.get("isThisSession"):
+            continue  # a session that only ran /sessions; the snapshot after it concludes it
         row = {k: r.get(k) for k in SCAN_FIELDS}
         p = prev.get(sid, {})
         a = assess.get(sid) or assess.get(sid[:8])
@@ -117,9 +157,12 @@ def build(args):
             row["closedAt"] = p.get("closedAt") or now.isoformat()
         rows[sid] = row
     for sid, p in prev.items():
-        if sid in rows:
+        if sid in rows or p.get("boardOnly") or sid in board_only:
             continue
         row = dict(p)
+        a = assess.get(sid) or assess.get(sid[:8])
+        if a:  # a closed session re-assessed because of a new note from Alex
+            row["status"], row["summary"], row["next"] = a
         row["alive"] = False
         row["closedAt"] = p.get("closedAt") or now.isoformat()
         rows[sid] = row
