@@ -84,18 +84,29 @@ BOARD_CMD = re.compile(r"^/(sessions|session-board|reboot-restore)\b", re.I)
 SHORT_OK = re.compile(r"^(y|yes|yep|yeah|sure|ok|okay|go|do it|please|snapshot|save|no|nope|thanks|thank you)[.! ]*$", re.I)
 
 
-MID_MIN_WORDS, MID_MAX_WORDS = 4, 120  # middle prompts kept for the board's hidden search text
+MID_MIN_WORDS, MID_KEEP_WORDS = 4, 150  # middle prompts kept for the board's hidden search text, each clipped to 150 words
+
+
+def search_words(t):
+    """Words of a prompt or recap worth searching: drops harness boilerplate, tag blocks (system reminders, pasted
+    content), URLs, and the URL half of markdown links."""
+    t = t or ""
+    if t.startswith("This session is being continued"):
+        return []
+    t = re.sub(r"<([a-z_-]+)(\s[^>]*)?>.*?</\1>", " ", t, flags=re.S)
+    t = re.sub(r"<(pasted_content|system-reminder)\b[^>]*>.*", " ", t, flags=re.S)  # unclosed (clipped) block
+    t = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", t)
+    t = re.sub(r"https?://\S+", " ", t)
+    return t.split()
 
 
 def search_prompt(p):
-    """A prompt cleaned for search, or None if it's noise: harness boilerplate, tag blocks, slash commands, short acks, or too long."""
-    if p.startswith("This session is being continued"):
+    """A prompt cleaned for search (at most MID_KEEP_WORDS words), or None if it's noise: harness boilerplate, tag blocks, slash commands, short acks."""
+    words = search_words(p)
+    p = " ".join(words)
+    if len(words) < MID_MIN_WORDS or SHORT_OK.match(p) or (p.startswith("/") and len(words) <= 3):
         return None
-    p = " ".join(re.sub(r"<([a-z-]+)>.*?</\1>", " ", p, flags=re.S).split())
-    words = p.split()
-    if not (MID_MIN_WORDS <= len(words) <= MID_MAX_WORDS) or SHORT_OK.match(p) or (p.startswith("/") and len(words) <= 3):
-        return None
-    return p
+    return " ".join(words[:MID_KEEP_WORDS])
 
 
 def board_only_prompt(p):

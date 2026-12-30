@@ -50,39 +50,63 @@ SEARCH_WORDS = 200  # word budget for a row's hidden `search` text
 SEARCH_RESERVE = {"first": 50, "last": 40, "recap": 30}  # words each gets before middle prompts are added
 
 
+MID_MIN_SHARE = 12  # fewest words worth keeping from one middle prompt
+
+
+def smart_cut(words, n):
+    """The first n words, ended at a sentence or clause break in the last 40% if there is one, else mid-clause with an ellipsis."""
+    if len(words) <= n:
+        return " ".join(words)
+    head = words[:n]
+    for marks in (".?!", ";:", ","):
+        for i in range(len(head) - 1, int(n * 0.6) - 1, -1):
+            if head[i][-1:] in marks:
+                return " ".join(head[: i + 1]) + " …"
+    return " ".join(head) + " …"
+
+
+def fill(lengths, budget):
+    """Split budget across items as evenly as possible; an item shorter than its share gives the rest to the others."""
+    caps, open_ = [0] * len(lengths), list(range(len(lengths)))
+    while budget > 0 and open_:
+        share = max(1, budget // len(open_))
+        for i in list(open_):
+            add = min(share, lengths[i] - caps[i], budget)
+            caps[i] += add
+            budget -= add
+            if caps[i] >= lengths[i]:
+                open_.remove(i)
+            if budget <= 0:
+                break
+    return caps
+
+
 def search_text(r):
     """Hidden text the board searches but doesn't show, about SEARCH_WORDS words, in session order:
-    first prompt, middle prompts, last prompt, recap. First, last and recap get a reserved share; whole middle
-    prompts (scan.py keeps the 4-120 word ones) fill what's left, shortest first so more of them fit; any words
-    still unused go back to first, last and recap. A row with no midPrompts (older scans) just splits the budget."""
-    def clean(t):
-        t = t or ""
-        if t.startswith("This session is being continued"):
-            return []  # harness context-summary boilerplate, not Alex's words
-        return re.sub(r"<([a-z-]+)>.*?</\1>", " ", t, flags=re.S).split()
-    first, last, recap = clean(r.get("firstPrompt")), clean(r.get("lastPrompt")), clean(r.get("awaySummary"))
+    first prompt, middle prompts, last prompt, recap. First, last and recap get a reserved share. Middle prompts
+    share the rest evenly; a short one keeps all its words and gives the remainder to the others, and a long one is
+    cut at a sentence or clause break (smart_cut). With too many to give each MID_MIN_SHARE words, an evenly spaced
+    sample across the session is kept. Words still unused go back to first, last and recap. A row with no
+    midPrompts (older scans) just splits the budget."""
+    from scan import search_words  # same folder; one cleaning rule for prompts and recap
+    first, last, recap = (search_words(r.get(k)) for k in ("firstPrompt", "lastPrompt", "awaySummary"))
     if r.get("lastPrompt") == r.get("firstPrompt"):
         last = []
     fixed = {"first": first, "last": last, "recap": recap}
     caps = {k: min(len(w), SEARCH_RESERVE[k]) for k, w in fixed.items()}
     left = SEARCH_WORDS - sum(caps.values())
     mids = [m.split() for m in (r.get("midPrompts") or [])]
-    chosen = set()
-    for i in sorted(range(len(mids)), key=lambda i: len(mids[i])):
-        if len(mids[i]) <= left:
-            chosen.add(i)
-            left -= len(mids[i])
-    while left > 0:  # hand leftovers back to first, last, recap
-        open_ = [k for k, w in fixed.items() if caps[k] < len(w)]
-        if not open_:
-            break
-        share = max(1, left // len(open_))
-        for k in open_:
-            add = min(share, len(fixed[k]) - caps[k], left)
-            caps[k] += add
-            left -= add
-    cut = lambda k: " ".join(fixed[k][: caps[k]]) + (" …" if caps[k] < len(fixed[k]) else "")
-    parts = [cut("first")] + [" ".join(mids[i]) for i in sorted(chosen)] + [cut("last"), cut("recap")]
+    if mids and left // len(mids) < MID_MIN_SHARE:  # too many: keep an evenly spaced sample
+        k = max(1, left // MID_MIN_SHARE)
+        idx = sorted({round(i * (len(mids) - 1) / max(1, k - 1)) for i in range(k)}) if k > 1 else [len(mids) // 2]
+        mids = [mids[i] for i in idx]
+    mcaps = fill([len(m) for m in mids], left)
+    left -= sum(mcaps)
+    for k, add in zip(fixed, fill([len(w) - caps[k] for k, w in fixed.items()], left)):
+        caps[k] += add
+    parts = [smart_cut(fixed["first"], caps["first"])]
+    parts += [smart_cut(m, c) for m, c in zip(mids, mcaps)]
+    parts += [smart_cut(fixed["last"], caps["last"]), smart_cut(fixed["recap"], caps["recap"])]
     return " ¶ ".join(x for x in parts if x.strip(" …")) or None
 KEEP_DONE_DAYS = 7
 
