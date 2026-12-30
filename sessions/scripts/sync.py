@@ -37,6 +37,7 @@ MARKSDIR the dumped marks/ collection (ArtifactData list with out_dir); the
          folder holding <sid>.json files
 """
 import json
+import re
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -45,6 +46,23 @@ SCAN_FIELDS = (
     "title", "account", "alive", "tabName", "lastActivity", "resume", "app", "web", "cwd",
     "ranDone", "doneClean", "boardOnly",
 )
+SEARCH_CAP = 300  # chars per source in a row's hidden `search` text
+
+
+def search_text(r):
+    """Hidden text the board searches but doesn't show: the first and last prompts and the harness recap."""
+    def cut(t):
+        t = t or ""
+        if t.startswith("This session is being continued"):
+            return ""  # harness context-summary boilerplate, not Alex's words
+        t = re.sub(r"<([a-z-]+)>.*?</\1>", " ", t, flags=re.S)  # system-reminder and similar blocks
+        t = " ".join(t.split())
+        return t if len(t) <= SEARCH_CAP else t[: SEARCH_CAP - 1] + "…"
+    parts = [cut(r.get("firstPrompt"))]
+    if r.get("lastPrompt") != r.get("firstPrompt"):
+        parts.append(cut(r.get("lastPrompt")))
+    parts.append(cut(r.get("awaySummary")))
+    return " ¶ ".join(x for x in parts if x) or None
 KEEP_DONE_DAYS = 7
 
 
@@ -153,6 +171,7 @@ def build(args):
             unassessed.append(sid)
         if r.get("doneClean"):
             row["status"] = "done"
+        row["search"] = search_text(r) or p.get("search")
         row["firstSeen"] = p.get("firstSeen") or now.isoformat()
         if not r.get("alive"):
             row["closedAt"] = p.get("closedAt") or now.isoformat()

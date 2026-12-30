@@ -81,9 +81,13 @@ h2 .hint { text-transform: none; letter-spacing: 0; font-weight: 400; color: var
 .row > .title { grid-row: 2; }
 .row > .summary { grid-row: 3; }
 .row > .next { grid-row: 4; }
-.row > .note, .row > .note-edit { grid-row: 5; }
-.row > .actions { grid-row: 6; }
-.row > code.cmd { grid-row: 7; margin-top: var(--s2); }
+.row > .hitline { grid-row: 5; }
+.row > .note, .row > .note-edit { grid-row: 6; }
+.row > .actions { grid-row: 7; }
+.row > code.cmd { grid-row: 8; margin-top: var(--s2); }
+/* Shown only while searching, when the match is in text the card doesn't otherwise show (prompts, recap, folder). */
+.hitline { margin: var(--s2) 0 0; max-width: 72ch; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.hitline .hl-l { font: 600 11px var(--font); letter-spacing: 0.08em; text-transform: uppercase; margin-right: var(--s2); }
 /* Alex's note to the agent: quoted, left rule, so it never reads as Claude's own summary. */
 .note { margin: var(--s2) 0 0; max-width: 72ch; font-size: 14px; overflow-wrap: anywhere; white-space: pre-wrap; border-left: 3px solid var(--accent); padding: 2px 0 2px var(--s3); color: var(--fg); }
 .note .nl { font: 600 11px var(--font); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin-right: var(--s2); }
@@ -113,6 +117,11 @@ mark { background: color-mix(in srgb, var(--needs) 28%, transparent); color: inh
 .pinb { position: absolute; top: var(--s3); right: var(--s3); min-height: 28px !important; width: 28px !important; color: var(--faint); }
 .row.old .pinb { top: var(--s1); right: var(--s1); }
 @media (max-width: 560px) { .search { flex-basis: 100%; max-width: none; } }
+/* Unpinned: hidden until the card is hovered or something in it has focus (so Tab still reaches it). Pinned stays visible. Touch screens can't hover, so it always shows there. */
+@media (hover: hover) {
+  .pinb[aria-pressed="false"] { opacity: 0; }
+  .row:hover .pinb, .row:focus-within .pinb, .pinb:focus-visible { opacity: 1; }
+}
 .pinb[aria-pressed="true"] { color: var(--accent); }
 .pinb[aria-pressed="true"] svg { fill: currentColor; }
 .row.pinned { border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
@@ -287,7 +296,7 @@ main > section:first-child { margin-top: 16px; }
     <div class="tb-row">
       <div class="search" role="search">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"></circle><path d="M20 20l-4.2-4.2"></path></svg>
-        <input type="search" id="q" placeholder="Search titles, summaries, notes, folders" aria-label="Search sessions" autocomplete="off" spellcheck="false">
+        <input type="search" id="q" placeholder="Search, or a regex like \bhip\b" aria-label="Search sessions" autocomplete="off" spellcheck="false">
         <kbd aria-hidden="true">/</kbd>
         <button type="button" class="btn quiet icon qclear" id="q-clear" aria-label="Clear search" title="Clear search (Esc)" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
       </div>
@@ -345,7 +354,8 @@ main > section:first-child { margin-top: 16px; }
           <h3>Old sessions</h3>
           <p>A collapsed group of rows that are not running and are done or quiet for 7+ days, or that dropped out of the newest snapshot. Filters and the session list on the left still include them. Rows that need you stay out of it unless they dropped out of the newest snapshot.</p>
           <h3>Search</h3>
-          <p>Matches every word you type, in any order, against the title, summary, next step, your note, the folder, the tab name and the session id. It combines with the other filters and also searches Old sessions.</p>
+          <p>Each word must start a word, in any order: <b>hip</b> finds "hips" but not "shipping". Put a phrase in "quotes" to keep it together. Type regex characters (<code>\ ^ $ * + ? [ ] ( ) { } |</code>), or wrap the query in <code>/…/</code>, and it's one regex, like grep: <code>\bhip\b</code>, <code>hip|knee</code>, <code>^Bethany</code>. Case is ignored unless you type a capital letter.</p>
+          <p>It searches the title, summary, next step, your note, the tab name, the folder, the session id, and hidden text saved with each snapshot: the session's first and last prompts and its recap. When only hidden text matches, the card shows where. It combines with the other filters and also searches Old sessions.</p>
           <h3>Selecting</h3>
           <p>A checkbox only selects. Reopen, copy and mark-done for the selection are in the bar that appears at the bottom.</p>
           <h3>Keyboard</h3>
@@ -559,15 +569,41 @@ function linkify(text) { // plain text with bare http(s) URLs made clickable; no
   f.append(document.createTextNode(text.slice(last)));
   return f;
 }
-function qWords() { return query.toLowerCase().split(/\s+/).filter(Boolean); }
-// Text with every search word wrapped in <mark>. Plain text in, nodes out; nothing is interpreted.
+// ---- Search matcher ----
+// Plain words: every word must start a word somewhere ("hip" finds "hips", not "shipping"); "quoted phrases" stay together.
+// A query with regex characters (\ ^ $ * + ? [ ] ( ) { } |) or wrapped in /.../ is one regex, like grep -E.
+// Case: ignored unless the query has a capital letter (smart case, as in ripgrep).
+const esc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+let qc = { src: null, tests: [], hl: null, mode: "", error: "" };
+function compiled() {
+  if (qc.src === query) return qc;
+  const q = query.trim();
+  const flags = /[A-Z]/.test(q.replace(/\\[a-zA-Z]/g, "")) ? "" : "i";
+  qc = { src: query, tests: [], hl: null, mode: "", error: "" };
+  if (!q) return qc;
+  const slashed = /^\/.+\/$/.test(q);
+  if (slashed || /[\\^$*+?[\](){}|]/.test(q)) {
+    try {
+      const re = new RegExp(slashed ? q.slice(1, -1) : q, flags);
+      qc.tests = [re]; qc.hl = new RegExp(re.source, flags + "g"); qc.mode = "regex";
+      return qc;
+    } catch (e) { qc.error = "not a valid regex, so searching it as text"; }
+  }
+  const terms = [...q.matchAll(/"([^"]+)"|(\S+)/g)].map((m) => m[1] || m[2]).filter(Boolean);
+  const pat = (t) => (/^\w/.test(t) ? "(?<![\\p{L}\\p{N}_])" : "") + esc(t);
+  qc.tests = terms.map((t) => new RegExp(pat(t), flags + "u"));
+  qc.hl = new RegExp(terms.map(pat).join("|"), flags + "gu");
+  return qc;
+}
+const searching = () => compiled().tests.length > 0;
+function matches(text) { const c = compiled(); return !!text && c.tests.some((re) => re.test(text)); }
+// Text with every match wrapped in <mark>. Plain text in, nodes out; nothing is interpreted.
 function hl(text) {
-  const ws = qWords();
-  if (!ws.length || !text) return document.createTextNode(text || "");
-  const re = new RegExp("(" + ws.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") + ")", "gi");
+  const re = compiled().hl;
+  if (!re || !text) return document.createTextNode(text || "");
   const f = document.createDocumentFragment();
   let last = 0;
-  for (const m of text.matchAll(re)) { f.append(document.createTextNode(text.slice(last, m.index)), el("mark", { text: m[0] })); last = m.index + m[0].length; }
+  for (const m of text.matchAll(re)) { if (!m[0]) continue; f.append(document.createTextNode(text.slice(last, m.index)), el("mark", { text: m[0] })); last = m.index + m[0].length; }
   f.append(document.createTextNode(text.slice(last)));
   return f;
 }
@@ -700,7 +736,7 @@ function card(r) {
   actions.append(right);
   const code = el("code", { class: "cmd", text: cmd, hidden: true });
 
-  return el("article", { class: "row" + (old ? " old" : s === "done" ? " isdone" : "") + (pinned ? " pinned" : "") + (linkedId === r.id ? " linked" : ""), id: "card-" + r.id, "aria-labelledby": "title-" + r.id, tabindex: "-1", "data-id": r.id }, metaLine, pick, title, summary, next, noteView(r), noteEditor(r), actions, code);
+  return el("article", { class: "row" + (old ? " old" : s === "done" ? " isdone" : "") + (pinned ? " pinned" : "") + (linkedId === r.id ? " linked" : ""), id: "card-" + r.id, "aria-labelledby": "title-" + r.id, tabindex: "-1", "data-id": r.id }, metaLine, pick, title, summary, next, hitLine(r), noteView(r), noteEditor(r), actions, code);
 }
 
 // ---- Selection: one model for every row. Ticking only selects; the bar below says what each button does. ----
@@ -762,10 +798,26 @@ function saveOld() { try { localStorage.setItem("sb-old-open", oldOpen ? "1" : "
 const acctOk = (r) => filter === "all" || r.account === filter;
 const scopeOk = (r, sc) => sc === "all" || (sc === "old") === isOld(r);
 const statusOk = (r) => !statusSet.size || statusSet.has(statusKey(r));
+// Every searchable field. `search` is hidden text from the snapshot: the session's first and last prompts and the harness recap.
 function haystack(r) {
-  return [r.title, r.summary, r.next, noteText(r), r.cwd, r.tabName, r.id, acctName(r), STATUS_LABEL[statusKey(r)]].filter(Boolean).join(" \n ").toLowerCase();
+  return [r.title, r.summary, r.next, noteText(r), r.tabName, r.cwd, r.search, r.id, acctName(r), STATUS_LABEL[statusKey(r)]].filter(Boolean).join(" \n ");
 }
-const textOk = (r) => { const ws = qWords(); if (!ws.length) return true; const h = haystack(r); return ws.every((w) => h.includes(w)); };
+const textOk = (r) => { const c = compiled(); if (!c.tests.length) return true; const h = haystack(r); return c.tests.every((re) => re.test(h)); };
+// While searching, a card whose shown text doesn't match says where the match is, with a snippet around it.
+function hitLine(r) {
+  if (!searching() || [r.title, r.summary, r.next, noteText(r)].some(matches)) return null;
+  for (const [label, t] of [["In the prompts", r.search], ["Tab", r.tabName], ["Folder", r.cwd], ["Session id", r.id]]) {
+    if (!matches(t)) continue;
+    let snip = t;
+    if (t.length > 160) {
+      const m = compiled().hl; m.lastIndex = 0; const hit = m.exec(t); m.lastIndex = 0;
+      const at = hit ? hit.index : 0, a = Math.max(0, at - 60);
+      snip = (a ? "…" : "") + t.slice(a, a + 160) + (a + 160 < t.length ? "…" : "");
+    }
+    return el("p", { class: "hitline" }, el("span", { class: "hl-l", text: label }), hl(snip));
+  }
+  return null;
+}
 function filtersActive() { return statusSet.size > 0 || scope !== "all" || filter !== "all" || !!query.trim(); }
 function setQuery(v) { query = v; $("q").value = v; $("q-clear").hidden = !v; }
 function clearFilters() {
@@ -925,7 +977,8 @@ function render() {
     $("scanned").textContent = "Scanned " + ago(scanAt) + " · " + running + " running · " + rows.size + " tracked";
     $("scanned").title = "Scan taken " + new Date(scanAt).toLocaleString() + ". The age updates every minute and when a new scan arrives.";
   }
-  $("result").textContent = rows.size ? "Showing " + visible.length + " of " + rows.size : "";
+  const qm = compiled();
+  $("result").textContent = rows.size ? "Showing " + visible.length + " of " + rows.size + (qm.mode ? " · regex" : "") + (qm.error ? " · " + qm.error : "") : "";
   if (!rows.size) return;
   const frag = document.createDocumentFragment();
   if (pins.length) {
