@@ -1,5 +1,5 @@
 <title>Open Claude Sessions</title>
-<meta name="claude:search" content="A board of open command-line coding sessions with a status and account filter toolbar, a session index rail that jumps to each card, and grouped cards with resume, open and mark-done actions. Select several sessions to reopen or mark done together. Older or finished sessions sit in a collapsed group. Also called a session tracker or task dashboard.">
+<meta name="claude:search" content="A board of open command-line coding sessions with a text search box, a status and account filter toolbar, pinned sessions kept at the top, a session index rail that jumps to each card, and grouped cards with resume, open and mark-done actions. Select several sessions to reopen or mark done together. Older or finished sessions sit in a collapsed group. Also called a session tracker or task dashboard.">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -95,6 +95,27 @@ h2 .hint { text-transform: none; letter-spacing: 0; font-weight: 400; color: var
 .note-edit .ne-bar { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; }
 .note-edit .ne-hint { color: var(--muted); font-size: 12.5px; }
 .row.isdone { opacity: 0.72; }
+/* Search: the first control in the toolbar. "/" focuses it, Esc clears it. */
+.search { position: relative; flex: 1 1 260px; max-width: 420px; display: flex; align-items: center; }
+.search svg { position: absolute; left: 10px; width: 15px; height: 15px; fill: none; stroke: var(--muted); stroke-width: 1.8; stroke-linecap: round; pointer-events: none; }
+.search input { width: 100%; font: 14px var(--font); color: var(--fg); background: var(--surface); border: 1px solid var(--line-strong); border-radius: 8px; min-height: 32px; padding: 0 34px 0 32px; }
+.search input::placeholder { color: var(--faint); }
+.search input:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
+.search input::-webkit-search-cancel-button { -webkit-appearance: none; }
+.search kbd { position: absolute; right: 8px; font: 500 11px var(--mono); color: var(--faint); padding: 0 5px; border: 1px solid var(--line); border-radius: 4px; pointer-events: none; }
+.search input:focus ~ kbd, .search input:not(:placeholder-shown) ~ kbd { display: none; }
+.search .qclear { position: absolute; right: 4px; min-height: 26px; width: 26px; padding: 0; }
+.search .qclear[hidden] { display: none; }
+mark { background: color-mix(in srgb, var(--needs) 28%, transparent); color: inherit; border-radius: 2px; padding: 0 1px; }
+/* Pin: a quiet icon at the right end of the meta row. Pinned cards sit in their own group at the top. */
+.row { position: relative; }
+.row > .meta { padding-right: 28px; }
+.pinb { position: absolute; top: var(--s3); right: var(--s3); min-height: 28px !important; width: 28px !important; color: var(--faint); }
+.row.old .pinb { top: var(--s1); right: var(--s1); }
+@media (max-width: 560px) { .search { flex-basis: 100%; max-width: none; } }
+.pinb[aria-pressed="true"] { color: var(--accent); }
+.pinb[aria-pressed="true"] svg { fill: currentColor; }
+.row.pinned { border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
 /* Whole-card response to hover or focus inside: border and background shift, buttons stay as they are. */
 .row:hover, .row:focus-within { border-color: var(--line-strong); background: color-mix(in srgb, var(--fg) 2.5%, var(--surface)); box-shadow: 0 1px 3px rgb(0 0 0 / 0.08); }
 /* The index hover/focus link is the same treatment, stronger. */
@@ -128,6 +149,7 @@ h2 .hint { text-transform: none; letter-spacing: 0; font-weight: 400; color: var
 /* Status tag: flat, 24px, 4px radius, glyph + label, no button chrome. It filters; the cursor and aria-pressed say so. */
 .chip { position: relative; display: inline-flex; align-items: center; gap: var(--s1); font: 500 12px var(--mono); padding: 0 var(--s2); min-height: 24px; border-radius: 4px; border: 1px solid transparent; background: var(--s-bg); color: var(--s-fg); white-space: nowrap; cursor: pointer; }
 .chip::after { content: ""; position: absolute; inset: -4px -2px; } /* hit area only; the tag stays small */
+.meta .chip { align-self: center; min-height: 22px; }
 .chip:hover { border-color: var(--s-fg); }
 .chip[aria-pressed="true"] { background: var(--s-fg); color: var(--bg); font-weight: 600; }
 .btn { font: 500 13px/1 var(--font); border-radius: 8px; padding: 0 var(--s3); min-height: 32px; cursor: pointer; text-decoration: none; border: 1px solid var(--line-strong); background: var(--surface); color: var(--fg); display: inline-flex; align-items: center; justify-content: center; gap: var(--s2); white-space: nowrap; }
@@ -263,6 +285,12 @@ main > section:first-child { margin-top: 16px; }
   </header>
   <div class="bar" id="bar">
     <div class="tb-row">
+      <div class="search" role="search">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"></circle><path d="M20 20l-4.2-4.2"></path></svg>
+        <input type="search" id="q" placeholder="Search titles, summaries, notes, folders" aria-label="Search sessions" autocomplete="off" spellcheck="false">
+        <kbd aria-hidden="true">/</kbd>
+        <button type="button" class="btn quiet icon qclear" id="q-clear" aria-label="Clear search" title="Clear search (Esc)" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
+      </div>
       <span class="tb-label" id="lbl-status">Status</span>
       <div class="chips" id="status-chips" role="group" aria-labelledby="lbl-status"></div>
     </div>
@@ -307,6 +335,7 @@ main > section:first-child { margin-top: 16px; }
             <dt>Claude.app</dt><dd>Opens the session in the desktop app. It only works live while the CLI session is running; after a reboot the app shows history until you resume it. The app is signed in to one account at a time. Use the App menu to say which; the page can't detect it. Rows from the other account show claude.ai instead.</dd>
             <dt>claude.ai</dt><dd>Opens the session on the web. Works for either account, when the row has a web link.</dd>
             <dt>Mark done</dt><dd>Hides this row from the active list and keeps it out of Reopen. It only saves a note on this board; it doesn't close, stop or change the session or its transcript. A done row that isn't running sits in Old sessions and drops off the board after 7 days. It stays marked even if you resume the session later; Undo done brings it back.</dd>
+            <dt>Pin</dt><dd>The pin at the top right of a card keeps it in a Pinned group at the top of the board and the session list, whatever its status or age. Pinned sessions never drop off the board. Like Mark done, it's saved on this board only.</dd>
             <dt>Add note</dt><dd>A note for the agent, saved on this board: how done a session is, a link to the email that closed it, what's left. The next <b>/sessions snapshot</b> reads it and updates the card's status and text to match. Links in it are clickable.</dd>
           </dl>
           <h3>Nothing is applied for you</h3>
@@ -315,10 +344,13 @@ main > section:first-child { margin-top: 16px; }
           <p>Closing a terminal tab ends that Claude process. A turn in progress stops, and so do background commands, subagents and scheduled /loop runs it started. What it already saved stays: files, commits, pushes, Gmail drafts, launchd jobs. Resume continues from the last completed message; background jobs are not restarted. The board can't see background jobs, subagents or scheduled runs, so a session that looked idle can still have some: check its tab (/tasks) or take a new snapshot before closing.</p>
           <h3>Old sessions</h3>
           <p>A collapsed group of rows that are not running and are done or quiet for 7+ days, or that dropped out of the newest snapshot. Filters and the session list on the left still include them. Rows that need you stay out of it unless they dropped out of the newest snapshot.</p>
+          <h3>Search</h3>
+          <p>Matches every word you type, in any order, against the title, summary, next step, your note, the folder, the tab name and the session id. It combines with the other filters and also searches Old sessions.</p>
           <h3>Selecting</h3>
           <p>A checkbox only selects. Reopen, copy and mark-done for the selection are in the bar that appears at the bottom.</p>
           <h3>Keyboard</h3>
           <dl class="keys">
+            <dt><kbd>/</kbd></dt><dd>Focuses search. <kbd>Esc</kbd> in search clears it, then leaves it.</dd>
             <dt><kbd>j</kbd> <kbd>k</kbd></dt><dd>Next and previous card. Stops at the first and last card.</dd>
             <dt><kbd>Tab</kbd></dt><dd>Moves through filters, the session list, cards and buttons.</dd>
             <dt><kbd>Enter</kbd> <kbd>Space</kbd></dt><dd>Presses a button or toggles a filter. On a session in the list, jumps to its card.</dd>
@@ -376,6 +408,7 @@ let db = null;
 let oldOpen = false;
 let scope = "all"; // all | current | old
 let statusSet = new Set(); // empty = every status
+let query = ""; // search text; every word must match
 let sideOpen = false;
 const APP_ACCOUNT = "scriptura"; // account the Claude desktop app is signed in to (default; changeable in the page, remembered)
 let appAccount = APP_ACCOUNT;
@@ -410,6 +443,8 @@ function ago(iso) {
   return Math.round(d) + " d ago";
 }
 function isMarked(r) { const m = marks.get(r.id); return !!(m && m.done); }
+function isPinned(r) { const m = marks.get(r.id); return !!(m && m.pinned); }
+function pinAt(r) { const m = marks.get(r.id); return (m && m.pinAt) || ""; }
 function effective(r) {
   if (isMarked(r)) return "done";
   return r.status || "unfinished";
@@ -469,7 +504,8 @@ const SVGNS = "http://www.w3.org/2000/svg";
 function icon(kind) {
   const v = document.createElementNS(SVGNS, "svg");
   v.setAttribute("viewBox", "0 0 24 24"); v.setAttribute("aria-hidden", "true");
-  const shapes = kind === "check" ? [["path", { d: "M5 12.5l4.5 4.5L19 7.5" }]] : kind === "web"
+  const shapes = kind === "check" ? [["path", { d: "M5 12.5l4.5 4.5L19 7.5" }]] : kind === "pin"
+    ? [["path", { d: "M9 3.5h6l-1 6 3.5 3.5h-11L10 9.5z" }], ["path", { d: "M12 13v7.5" }]] : kind === "web"
     ? [["circle", { cx: 12, cy: 12, r: 9 }], ["path", { d: "M3 12h18" }], ["path", { d: "M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18" }]]
     : [["rect", { x: 9, y: 9, width: 11, height: 11, rx: 2 }], ["path", { d: "M5 15V6a2 2 0 0 1 2-2h9" }]];
   for (const [t, a] of shapes) { const n = document.createElementNS(SVGNS, t); for (const [k, x] of Object.entries(a)) n.setAttribute(k, x); v.append(n); }
@@ -483,6 +519,23 @@ async function setDone(r, value, btn) {
   } catch (e) {
     btn.disabled = false;
     showNotice("Couldn't save that change (" + (e && e.code || "error") + "). Try again in a moment.");
+  }
+}
+async function setPin(r, value, btn) {
+  if (!db) return;
+  btn.disabled = true;
+  const prev = marks.get(r.id) || {};
+  const now = new Date().toISOString();
+  const doc = { ...prev, done: !!prev.done, at: prev.at || now, pinned: value, pinAt: now };
+  try {
+    await db.doc("marks/" + r.id).set(doc);
+    marks.set(r.id, doc);
+    announce(value ? "Pinned. It stays at the top." : "Unpinned.");
+    render();
+    const b = $("pin-" + r.id); if (b) b.focus({ preventScroll: true });
+  } catch (e) {
+    btn.disabled = false;
+    showNotice("Couldn't save the pin (" + (e && e.code || "error") + "). Try again in a moment.");
   }
 }
 function showNotice(msg) { const n = $("notice"); n.textContent = msg; n.hidden = !msg; }
@@ -503,6 +556,18 @@ function linkify(text) { // plain text with bare http(s) URLs made clickable; no
     f.append(el("a", { href: m[0], target: "_blank", rel: "noopener", text: m[0] }));
     last = m.index + m[0].length;
   }
+  f.append(document.createTextNode(text.slice(last)));
+  return f;
+}
+function qWords() { return query.toLowerCase().split(/\s+/).filter(Boolean); }
+// Text with every search word wrapped in <mark>. Plain text in, nodes out; nothing is interpreted.
+function hl(text) {
+  const ws = qWords();
+  if (!ws.length || !text) return document.createTextNode(text || "");
+  const re = new RegExp("(" + ws.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") + ")", "gi");
+  const f = document.createDocumentFragment();
+  let last = 0;
+  for (const m of text.matchAll(re)) { f.append(document.createTextNode(text.slice(last, m.index)), el("mark", { text: m[0] })); last = m.index + m[0].length; }
   f.append(document.createTextNode(text.slice(last)));
   return f;
 }
@@ -554,7 +619,8 @@ function noteEditor(r) {
 function card(r) {
   const s = effective(r);
   const k = statusKey(r);
-  const old = isOld(r);
+  const pinned = isPinned(r);
+  const old = isOld(r) && !pinned; // a pinned card keeps the full layout even when it is old
   const label = r.title || "Untitled session";
   const short = String(r.id).slice(0, 8);
   // One meaning on every card: the box adds the session to the selection. Actions live in the selection bar.
@@ -562,7 +628,7 @@ function card(r) {
   pick.addEventListener("change", () => { pick.checked ? selected.add(r.id) : selected.delete(r.id); updateSelection(); renderSide(); });
   const hash = el("button", { type: "button", class: "hash", "aria-label": "Copy session id " + short, title: "Copy full session id", text: short });
   hash.addEventListener("click", () => copy(r.id, hash, { what: "session id " + short, show: true }));
-  // Status tag: sits on the action row just before Mark done, but is styled as a flat tag, not a button. Clicking filters by status.
+  // Status tag: describes the session, so it leads the meta row rather than sitting among the action buttons. Flat tag, not a button; clicking filters by status.
   const on = statusSet.has(k);
   const chip = el("button", { type: "button", class: "chip", id: "chip-" + r.id, "data-s": s, "aria-pressed": String(on), "aria-label": "Filter by " + STATUS_LABEL[s], title: on ? "Showing only " + STATUS_LABEL[s] + ". Click to clear." : "Show only " + STATUS_LABEL[s] + " sessions", }, el("span", { "aria-hidden": "true", text: GLYPH[k] || "" }), document.createTextNode(STATUS_LABEL[s] || s));
   chip.addEventListener("click", () => toggleStatus(k));
@@ -570,14 +636,17 @@ function card(r) {
   const when = r.alive
     ? (k === "working" ? "working now" : r.lastActivity ? "last activity " + ago(r.lastActivity) : "")
     : (r.lastActivity ? "last active " + ago(r.lastActivity) : "");
+  const pin = el("button", { type: "button", class: "btn quiet icon pinb", id: "pin-" + r.id, "aria-pressed": String(pinned), "aria-label": (pinned ? "Unpin " : "Pin ") + label, title: pinned ? "Unpin" : "Pin to the top of the board" }, icon("pin"));
+  pin.addEventListener("click", () => setPin(r, !pinned, pin));
   const metaLine = el("div", { class: "meta" },
+    chip,
     when ? el("span", { text: when }) : null,
     r.hist ? el("span", { text: "older snapshot" }) : null,
-    hash);
-  const title = el("div", { class: "title", id: "title-" + r.id, text: label });
-  const summary = r.summary ? el("p", { class: "summary", text: r.summary, title: old ? r.summary : null }) : null;
+    hash, pin);
+  const title = el("div", { class: "title", id: "title-" + r.id }, hl(label));
+  const summary = r.summary ? el("p", { class: "summary", title: old ? r.summary : null }, hl(r.summary)) : null;
   // The label is spoken but not shown: the status chip says which kind of next step this is; needs-you is set heavier, finished reads as optional.
-  const next = r.next ? el("p", { class: "next" + (s === "needs-you" ? " act" : s === "finished" ? " opt" : ""), title: old ? r.next : null }, el("span", { class: "sr", text: NEXT_LEAD[k] || "Left: " }), document.createTextNode(r.next)) : null;
+  const next = r.next ? el("p", { class: "next" + (s === "needs-you" ? " act" : s === "finished" ? " opt" : ""), title: old ? r.next : null }, el("span", { class: "sr", text: NEXT_LEAD[k] || "Left: " }), hl(r.next)) : null;
 
   // Actions: caption (Resume, profile, running state), then [CLI | copy] [Claude.app | web] (or a lone claude.ai), then Mark done on the right.
   // Names carry the session title so every button is distinct in a screen reader's list of buttons.
@@ -615,7 +684,7 @@ function card(r) {
     }
     actions.append(g);
   }
-  const right = el("div", { class: "right" }, chip);
+  const right = el("div", { class: "right" });
   const hasNote = !!noteText(r);
   const noteBtn = el("button", { type: "button", class: "btn quiet", "aria-label": (hasNote ? "Edit note: " : "Add note: ") + label, title: "Leave a note for the agent: how done it is, a link that closes it, what's left", text: hasNote ? "Edit note" : "Add note" });
   noteBtn.addEventListener("click", () => {
@@ -631,7 +700,7 @@ function card(r) {
   actions.append(right);
   const code = el("code", { class: "cmd", text: cmd, hidden: true });
 
-  return el("article", { class: "row" + (old ? " old" : s === "done" ? " isdone" : "") + (linkedId === r.id ? " linked" : ""), id: "card-" + r.id, "aria-labelledby": "title-" + r.id, tabindex: "-1", "data-id": r.id }, metaLine, pick, title, summary, next, noteView(r), noteEditor(r), actions, code);
+  return el("article", { class: "row" + (old ? " old" : s === "done" ? " isdone" : "") + (pinned ? " pinned" : "") + (linkedId === r.id ? " linked" : ""), id: "card-" + r.id, "aria-labelledby": "title-" + r.id, tabindex: "-1", "data-id": r.id }, metaLine, pick, title, summary, next, noteView(r), noteEditor(r), actions, code);
 }
 
 // ---- Selection: one model for every row. Ticking only selects; the bar below says what each button does. ----
@@ -687,14 +756,20 @@ $("bulk-done").addEventListener("click", async (e) => {
 });
 
 // ---- Filters: account AND scope AND status. Counts on each control ignore that control's own filter. ----
+function byPin(a, b) { return pinAt(a).localeCompare(pinAt(b)) || byRecent(a, b); } // oldest pin first, so pinned cards keep their place
 function byRecent(a, b) { return String(b.lastActivity || "").localeCompare(String(a.lastActivity || "")); }
 function saveOld() { try { localStorage.setItem("sb-old-open", oldOpen ? "1" : "0"); } catch (e) {} }
 const acctOk = (r) => filter === "all" || r.account === filter;
 const scopeOk = (r, sc) => sc === "all" || (sc === "old") === isOld(r);
 const statusOk = (r) => !statusSet.size || statusSet.has(statusKey(r));
-function filtersActive() { return statusSet.size > 0 || scope !== "all" || filter !== "all"; }
+function haystack(r) {
+  return [r.title, r.summary, r.next, noteText(r), r.cwd, r.tabName, r.id, acctName(r), STATUS_LABEL[statusKey(r)]].filter(Boolean).join(" \n ").toLowerCase();
+}
+const textOk = (r) => { const ws = qWords(); if (!ws.length) return true; const h = haystack(r); return ws.every((w) => h.includes(w)); };
+function filtersActive() { return statusSet.size > 0 || scope !== "all" || filter !== "all" || !!query.trim(); }
+function setQuery(v) { query = v; $("q").value = v; $("q-clear").hidden = !v; }
 function clearFilters() {
-  statusSet.clear(); scope = "all"; filter = "all";
+  statusSet.clear(); scope = "all"; filter = "all"; setQuery("");
   for (const o of document.querySelectorAll("[data-f]")) o.setAttribute("aria-pressed", String(o.dataset.f === "all"));
   render();
 }
@@ -704,7 +779,7 @@ function renderToolbar() {
   const all = [...rows.values()];
   const chips = $("status-chips");
   chips.replaceChildren();
-  const base = all.filter((r) => acctOk(r) && scopeOk(r, scope));
+  const base = all.filter((r) => acctOk(r) && scopeOk(r, scope) && textOk(r));
   for (const k of OLD_STATUSES) {
     const n = base.filter((r) => statusKey(r) === k).length;
     const on = statusSet.has(k);
@@ -713,7 +788,7 @@ function renderToolbar() {
     b.addEventListener("click", () => { on ? statusSet.delete(k) : statusSet.add(k); render(); });
     chips.append(b);
   }
-  const sbase = all.filter((r) => acctOk(r) && statusOk(r));
+  const sbase = all.filter((r) => acctOk(r) && statusOk(r) && textOk(r));
   const seg = $("scope-seg");
   seg.replaceChildren();
   for (const [key, label] of [["all", "All"], ["current", "Current"], ["old", "Old"]]) {
@@ -733,13 +808,14 @@ function renderSide() {
   const nav = $("side-body");
   const vis = [...rows.values()].filter((r) => visibleIds.has(r.id));
   const order = (r) => OLD_STATUSES.indexOf(statusKey(r));
-  const cur = vis.filter((r) => !isOld(r)).sort((a, b) => order(a) - order(b) || byRecent(a, b));
-  const old = vis.filter(isOld).sort(byRecent);
+  const pins = vis.filter(isPinned).sort(byPin);
+  const cur = vis.filter((r) => !isPinned(r) && !isOld(r)).sort((a, b) => order(a) - order(b) || byRecent(a, b));
+  const old = vis.filter((r) => !isPinned(r) && isOld(r)).sort(byRecent);
   $("side-count").textContent = String(vis.length);
   const line = (r) => {
     const k = statusKey(r);
     const tip = (r.title || "Untitled session") + " (" + STATUS_LABEL[k] + ", " + acctName(r) + (r.alive ? ", running" + (r.tabName ? " in " + r.tabName : "") : ", not running") + ")";
-    const b = el("button", { type: "button", class: "sline" + (isOld(r) ? " old" : "") + (selected.has(r.id) ? " sel" : "") + (curId === r.id ? " cur" : ""), id: "go-" + r.id, "aria-current": curId === r.id ? "true" : null, "data-s": k, title: tip },
+    const b = el("button", { type: "button", class: "sline" + (isOld(r) && !isPinned(r) ? " old" : "") + (selected.has(r.id) ? " sel" : "") + (curId === r.id ? " cur" : ""), id: "go-" + r.id, "aria-current": curId === r.id ? "true" : null, "data-s": k, title: tip },
       el("span", { class: "g", "aria-hidden": "true", text: GLYPH[k] }),
       el("span", { class: "t" }, el("span", { class: "sr", text: STATUS_LABEL[k] + ": " }), document.createTextNode(r.title || "Untitled session")),
       el("span", { class: "m" }, el("span", { class: "acct " + (r.account || ""), text: r.account === "scriptura" ? "S" : "P" }), el("span", { class: "sr", text: acctName(r) }), r.alive ? el("span", { text: " ●" }) : null, r.alive ? el("span", { class: "sr", text: " running" }) : null));
@@ -749,6 +825,7 @@ function renderSide() {
     return el("li", {}, b);
   };
   const frag = document.createDocumentFragment();
+  if (pins.length) frag.append(el("p", { class: "side-h" }, document.createTextNode("Pinned"), el("span", { class: "n", text: String(pins.length) })), el("ul", {}, ...pins.map(line)));
   if (cur.length) frag.append(el("p", { class: "side-h" }, document.createTextNode("Current"), el("span", { class: "n", text: String(cur.length) })), el("ul", {}, ...cur.map(line)));
   if (old.length) frag.append(el("p", { class: "side-h old" }, document.createTextNode("Old"), el("span", { class: "n", text: String(old.length) })), el("ul", {}, ...old.map(line)));
   if (!vis.length) frag.append(el("p", { class: "ohint", text: "No sessions match." }));
@@ -778,7 +855,7 @@ function jumpTo(id) {
   const r = rows.get(id);
   if (!r) return;
   if (!matchMedia("(min-width: 900px)").matches) { sideOpen = false; }
-  if (isOld(r) && !oldForced() && !oldOpen) { oldOpen = true; saveOld(); }
+  if (isOld(r) && !isPinned(r) && !oldForced() && !oldOpen) { oldOpen = true; saveOld(); }
   render();
   const c = document.getElementById("card-" + id);
   if (!c) return;
@@ -806,7 +883,7 @@ document.addEventListener("keydown", (e) => {
 });
 
 // ---- Board ----
-function oldForced() { return scope === "old" || statusSet.size > 0; }
+function oldForced() { return scope === "old" || statusSet.size > 0 || !!query.trim(); }
 function oldSection(old) {
   const forced = oldForced();
   const open = forced || oldOpen;
@@ -836,12 +913,13 @@ function render() {
   const ae = document.activeElement, caret = ae && ae.tagName === "TEXTAREA" ? [ae.selectionStart, ae.selectionEnd, ae.scrollTop] : null;
   const board = $("board");
   const all = [...rows.values()];
-  const visible = all.filter((r) => acctOk(r) && scopeOk(r, scope) && statusOk(r));
+  const visible = all.filter((r) => acctOk(r) && scopeOk(r, scope) && statusOk(r) && textOk(r));
   visibleIds = new Set(visible.map((r) => r.id));
   renderToolbar();
   updateSelection();
-  const recent = visible.filter((r) => !isOld(r));
-  const old = visible.filter(isOld);
+  const pins = visible.filter(isPinned).sort(byPin);
+  const recent = visible.filter((r) => !isPinned(r) && !isOld(r));
+  const old = visible.filter((r) => !isPinned(r) && isOld(r));
   if (scanAt) {
     const running = all.filter((r) => r.alive).length;
     $("scanned").textContent = "Scanned " + ago(scanAt) + " · " + running + " running · " + rows.size + " tracked";
@@ -850,6 +928,10 @@ function render() {
   $("result").textContent = rows.size ? "Showing " + visible.length + " of " + rows.size : "";
   if (!rows.size) return;
   const frag = document.createDocumentFragment();
+  if (pins.length) {
+    const head = el("h2", {}, document.createTextNode("Pinned"), el("span", { class: "n", text: String(pins.length) }), el("span", { class: "hint", text: "kept at the top until you unpin" }));
+    frag.append(el("section", {}, head, el("div", { class: "list" }, ...pins.map(card))));
+  }
   for (const g of GROUPS) {
     const items = recent.filter((r) => groupKey(r) === g.key).sort(byRecent);
     if (!items.length) continue;
@@ -861,7 +943,7 @@ function render() {
     const b = el("button", { type: "button", class: "btn", id: "empty-clear", text: "Clear filters" });
     b.addEventListener("click", () => { clearFilters(); $("f-all").focus(); });
     none.append(b); frag.append(none);
-  } else if (!recent.length && scope === "all" && !statusSet.size) {
+  } else if (!recent.length && !pins.length && scope === "all" && !statusSet.size && !query.trim()) {
     frag.append(el("div", { class: "empty", text: "Nothing current. Everything is under Old sessions below." }));
   }
   if (old.length) frag.append(oldSection(old));
@@ -918,6 +1000,20 @@ for (const b of document.querySelectorAll("[data-f]")) {
     render();
   });
 }
+
+// ---- Search ----
+$("q").addEventListener("input", (e) => { setQuery(e.target.value); render(); });
+$("q").addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { e.preventDefault(); if (query) { setQuery(""); render(); } else e.target.blur(); }
+  if (e.key === "Enter") { e.preventDefault(); const c = document.querySelector("#board .row"); if (c) focusCard(c); } // Enter jumps to the first match
+});
+$("q-clear").addEventListener("click", () => { setQuery(""); render(); $("q").focus(); });
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey) return;
+  const t = e.target;
+  if (t && t.closest && t.closest("input:not([type=checkbox]), textarea, select, [contenteditable=''], [contenteditable='true']")) return;
+  e.preventDefault(); closeApp(false); closeInfo(false); $("q").focus(); $("q").select();
+});
 
 (async () => {
   db = await claude.use("db");

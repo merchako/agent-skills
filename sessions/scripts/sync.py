@@ -5,8 +5,9 @@ The board's database holds two collections:
   scans/<id>   one write-once snapshot per refresh: {at, sessions: {sid: row}}
                (the page shows the newest; never updated, so never needs a
                version pin)
-  marks/<sid>  {done, at, note?, noteAt?}, written only by the page: "Mark done"
-               sets done; "Add note" sets Alex's note to the agent
+  marks/<sid>  {done, at, note?, noteAt?, pinned?, pinAt?}, written only by the
+               page: "Mark done" sets done; "Add note" sets Alex's note to the
+               agent; the pin button sets pinned (pinned rows are never dropped)
 
 Subcommands
   plan  SCAN [--prev PREV] [--marks MARKSDIR]
@@ -172,11 +173,13 @@ def build(args):
                 row["alive"] = False
                 row["closedAt"] = now.isoformat()
                 row["closedBy"] = "reboot"
-    # Drop finished history: done (clean /done or marked) and not running for a week.
+    # Drop finished history: done (clean /done or marked) and not running for a week. Pinned rows stay.
     for sid in list(rows):
         row = rows[sid]
         done = row.get("status") == "done" or (marks.get(sid) or {}).get("done")
         closed = row.get("closedAt")
+        if (marks.get(sid) or {}).get("pinned"):
+            continue
         if done and not row.get("alive") and closed:
             if now - datetime.fromisoformat(closed.replace("Z", "+00:00")) > timedelta(days=KEEP_DONE_DAYS):
                 del rows[sid]
