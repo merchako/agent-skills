@@ -46,23 +46,34 @@ SCAN_FIELDS = (
     "title", "account", "alive", "tabName", "lastActivity", "resume", "app", "web", "cwd",
     "ranDone", "doneClean", "boardOnly",
 )
-SEARCH_CAP = 300  # chars per source in a row's hidden `search` text
+SEARCH_WORDS = 200  # word budget for a row's hidden `search` text
 
 
 def search_text(r):
-    """Hidden text the board searches but doesn't show: the first and last prompts and the harness recap."""
-    def cut(t):
+    """Hidden text the board searches but doesn't show: the first and last prompts and the harness recap,
+    about SEARCH_WORDS words in all. The budget is shared evenly; what a short source leaves goes to the others."""
+    def clean(t):
         t = t or ""
         if t.startswith("This session is being continued"):
-            return ""  # harness context-summary boilerplate, not Alex's words
+            return []  # harness context-summary boilerplate, not Alex's words
         t = re.sub(r"<([a-z-]+)>.*?</\1>", " ", t, flags=re.S)  # system-reminder and similar blocks
-        t = " ".join(t.split())
-        return t if len(t) <= SEARCH_CAP else t[: SEARCH_CAP - 1] + "…"
-    parts = [cut(r.get("firstPrompt"))]
+        return t.split()
+    srcs = [clean(r.get("firstPrompt"))]
     if r.get("lastPrompt") != r.get("firstPrompt"):
-        parts.append(cut(r.get("lastPrompt")))
-    parts.append(cut(r.get("awaySummary")))
-    return " ¶ ".join(x for x in parts if x) or None
+        srcs.append(clean(r.get("lastPrompt")))
+    srcs.append(clean(r.get("awaySummary")))
+    srcs = [w for w in srcs if w]
+    if not srcs:
+        return None
+    caps, left = [0] * len(srcs), SEARCH_WORDS
+    while left > 0 and any(caps[i] < len(w) for i, w in enumerate(srcs)):
+        open_ = [i for i, w in enumerate(srcs) if caps[i] < len(w)]
+        share = max(1, left // len(open_))
+        for i in open_:
+            add = min(share, len(srcs[i]) - caps[i], left)
+            caps[i] += add
+            left -= add
+    return " ¶ ".join(" ".join(w[:c]) + (" …" if c < len(w) else "") for w, c in zip(srcs, caps))
 KEEP_DONE_DAYS = 7
 
 

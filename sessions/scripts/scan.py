@@ -24,6 +24,7 @@ HOME = Path.home()
 PROFILES = {"personal": HOME / ".claude", "scriptura": HOME / ".claude-scriptura"}
 DONE_MARK = "Clear to close"
 TEXT_CAP = 700
+PROMPT_CAP = 1400  # enough for the board's ~200-word hidden search text
 
 
 def alive(pid):
@@ -120,8 +121,8 @@ def read_transcript(path):
                         info["boardOnly"] = bool(BOARD_CMD.match(p))  # must start with /sessions
                     elif not board_only_prompt(p):
                         info["boardOnly"] = False
-                    info["firstPrompt"] = info["firstPrompt"] or clip(p, 400)
-                    info["lastPrompt"] = clip(p, 400)
+                    info["firstPrompt"] = info["firstPrompt"] or clip(p, PROMPT_CAP)
+                    info["lastPrompt"] = clip(p, PROMPT_CAP)
                     if re.search(r"(^|\n)\s*/done", p):
                         info["ranDone"] = True
                     info["doneClean"] = False
