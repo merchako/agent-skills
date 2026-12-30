@@ -84,6 +84,20 @@ BOARD_CMD = re.compile(r"^/(sessions|session-board|reboot-restore)\b", re.I)
 SHORT_OK = re.compile(r"^(y|yes|yep|yeah|sure|ok|okay|go|do it|please|snapshot|save|no|nope|thanks|thank you)[.! ]*$", re.I)
 
 
+MID_MIN_WORDS, MID_MAX_WORDS = 4, 120  # middle prompts kept for the board's hidden search text
+
+
+def search_prompt(p):
+    """A prompt cleaned for search, or None if it's noise: harness boilerplate, tag blocks, slash commands, short acks, or too long."""
+    if p.startswith("This session is being continued"):
+        return None
+    p = " ".join(re.sub(r"<([a-z-]+)>.*?</\1>", " ", p, flags=re.S).split())
+    words = p.split()
+    if not (MID_MIN_WORDS <= len(words) <= MID_MAX_WORDS) or SHORT_OK.match(p) or (p.startswith("/") and len(words) <= 3):
+        return None
+    return p
+
+
 def board_only_prompt(p):
     return bool(BOARD_CMD.match(p) or SHORT_OK.match(p.strip()))
 
@@ -96,6 +110,7 @@ def read_transcript(path):
         "bridge": None, "boardOnly": None,
     }
     custom = ai = None
+    mids = []  # every prompt worth searching, in order; first and last are dropped at the end
     last_kind = None  # "user" | "assistant" after the last real event
     with open(path, encoding="utf-8", errors="replace") as f:
         for line in f:
@@ -123,6 +138,7 @@ def read_transcript(path):
                         info["boardOnly"] = False
                     info["firstPrompt"] = info["firstPrompt"] or clip(p, PROMPT_CAP)
                     info["lastPrompt"] = clip(p, PROMPT_CAP)
+                    mids.append(search_prompt(p) if info["prompts"] > 1 else None)
                     if re.search(r"(^|\n)\s*/done", p):
                         info["ranDone"] = True
                     info["doneClean"] = False
@@ -150,6 +166,7 @@ def read_transcript(path):
                 if m:
                     info["bridge"] = m.group(1)
     info["boardOnly"] = bool(info["boardOnly"])
+    info["midPrompts"] = [m for m in mids[:-1] if m]  # between the first and the last prompt
     info["title"] = custom or ai
     info["lastSpeaker"] = last_kind
     return info

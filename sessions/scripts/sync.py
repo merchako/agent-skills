@@ -47,33 +47,43 @@ SCAN_FIELDS = (
     "ranDone", "doneClean", "boardOnly",
 )
 SEARCH_WORDS = 200  # word budget for a row's hidden `search` text
+SEARCH_RESERVE = {"first": 50, "last": 40, "recap": 30}  # words each gets before middle prompts are added
 
 
 def search_text(r):
-    """Hidden text the board searches but doesn't show: the first and last prompts and the harness recap,
-    about SEARCH_WORDS words in all. The budget is shared evenly; what a short source leaves goes to the others."""
+    """Hidden text the board searches but doesn't show, about SEARCH_WORDS words, in session order:
+    first prompt, middle prompts, last prompt, recap. First, last and recap get a reserved share; whole middle
+    prompts (scan.py keeps the 4-120 word ones) fill what's left, shortest first so more of them fit; any words
+    still unused go back to first, last and recap. A row with no midPrompts (older scans) just splits the budget."""
     def clean(t):
         t = t or ""
         if t.startswith("This session is being continued"):
             return []  # harness context-summary boilerplate, not Alex's words
-        t = re.sub(r"<([a-z-]+)>.*?</\1>", " ", t, flags=re.S)  # system-reminder and similar blocks
-        return t.split()
-    srcs = [clean(r.get("firstPrompt"))]
-    if r.get("lastPrompt") != r.get("firstPrompt"):
-        srcs.append(clean(r.get("lastPrompt")))
-    srcs.append(clean(r.get("awaySummary")))
-    srcs = [w for w in srcs if w]
-    if not srcs:
-        return None
-    caps, left = [0] * len(srcs), SEARCH_WORDS
-    while left > 0 and any(caps[i] < len(w) for i, w in enumerate(srcs)):
-        open_ = [i for i, w in enumerate(srcs) if caps[i] < len(w)]
+        return re.sub(r"<([a-z-]+)>.*?</\1>", " ", t, flags=re.S).split()
+    first, last, recap = clean(r.get("firstPrompt")), clean(r.get("lastPrompt")), clean(r.get("awaySummary"))
+    if r.get("lastPrompt") == r.get("firstPrompt"):
+        last = []
+    fixed = {"first": first, "last": last, "recap": recap}
+    caps = {k: min(len(w), SEARCH_RESERVE[k]) for k, w in fixed.items()}
+    left = SEARCH_WORDS - sum(caps.values())
+    mids = [m.split() for m in (r.get("midPrompts") or [])]
+    chosen = set()
+    for i in sorted(range(len(mids)), key=lambda i: len(mids[i])):
+        if len(mids[i]) <= left:
+            chosen.add(i)
+            left -= len(mids[i])
+    while left > 0:  # hand leftovers back to first, last, recap
+        open_ = [k for k, w in fixed.items() if caps[k] < len(w)]
+        if not open_:
+            break
         share = max(1, left // len(open_))
-        for i in open_:
-            add = min(share, len(srcs[i]) - caps[i], left)
-            caps[i] += add
+        for k in open_:
+            add = min(share, len(fixed[k]) - caps[k], left)
+            caps[k] += add
             left -= add
-    return " ¶ ".join(" ".join(w[:c]) + (" …" if c < len(w) else "") for w, c in zip(srcs, caps))
+    cut = lambda k: " ".join(fixed[k][: caps[k]]) + (" …" if caps[k] < len(fixed[k]) else "")
+    parts = [cut("first")] + [" ".join(mids[i]) for i in sorted(chosen)] + [cut("last"), cut("recap")]
+    return " ¶ ".join(x for x in parts if x.strip(" …")) or None
 KEEP_DONE_DAYS = 7
 
 
