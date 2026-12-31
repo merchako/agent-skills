@@ -22,13 +22,16 @@ Subcommands
         board (alive: false) until they're done; done ones that stopped
         running drop off after 7 days. --closing (right before a reboot)
         marks every row not running, so the board is right after login.
-  ops   SNAPSHOT [--ids ID,ID,...] [--max N]
-        Print the ready-to-paste db_write `ops` array (minified JSON) for the
-        snapshot written by build, with every field of every row intact. Use it
-        instead of retyping rows: the db tool takes inline data only, and
-        hand-trimmed rows once dropped `web`/`tabName` from the board.
-        --ids limits to those sessions; --max keeps the N rows with the newest
-        lastActivity (rows left out still show from older scans).
+  ops   SNAPSHOT
+        Last resort, when no db tool can write from a file: print the
+        ready-to-paste db_write `ops` array for the whole snapshot (every row,
+        every field; about 20k+ tokens). A scan that leaves rows out is not
+        safe: the board shows a row missing from the newest scan under
+        "Old sessions".
+  tail  ID [N]
+        Print the last N (default 6) user and assistant text turns of a
+        session's transcript, each clipped, with no tool calls or results.
+        Use it when the plan digest isn't enough to assess a session.
 
 SCAN     scan.py output
 PREV     the previous scans/<id> doc (ArtifactData query with out_dir)
@@ -190,10 +193,13 @@ def plan(args):
         if p:
             print(f"  previous: [{p.get('status')}] {p.get('summary')} | next: {p.get('next')}"
                   + (f" | title: {p['boardTitle']}" if p.get("boardTitle") else ""))
-        print(f"  first> {(r.get('firstPrompt') or '')[:200]}")
-        print(f"  last>  {(r.get('lastPrompt') or '')[:200]}")
-        print(f"  recap: {(r.get('awaySummary') or '')[:320]}")
-        print(f"  reply: …{(r.get('lastAssistant') or '')[-320:]}")
+        first, last = (r.get("firstPrompt") or "")[:200], (r.get("lastPrompt") or "")[:200]
+        print(f"  first> {first}")
+        if last != first:
+            print(f"  last>  {last}")
+        if r.get("awaySummary"):
+            print(f"  recap: {r['awaySummary'][:320]}")
+        print(f"  reply: …{(r.get('lastAssistant') or '')[-(200 if r.get('awaySummary') else 320):]}")
         if note:
             print(f"  ALEX'S NOTE: {note}")
     # Closed sessions (kept from the previous snapshot) that got a new note.
@@ -277,16 +283,8 @@ def build(args):
 
 
 def ops(args):
-    ids = opt(args, "--ids")
-    mx = opt(args, "--max")
     doc = json.loads(Path(args[0]).read_text())
     rows = doc["sessions"]
-    if ids:
-        keep = set(ids.split(","))
-        rows = {k: v for k, v in rows.items() if k in keep or k[:8] in keep}
-    if mx:
-        order = sorted(rows, key=lambda k: rows[k].get("lastActivity") or "", reverse=True)[: int(mx)]
-        rows = {k: rows[k] for k in order}
     stamp = datetime.fromisoformat(doc["at"]).astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     missing = [k[:8] for k, v in rows.items() if not v.get("resume") or not v.get("web")]
     if missing:
@@ -295,8 +293,38 @@ def ops(args):
     print(json.dumps([op], ensure_ascii=False, separators=(",", ":")))
 
 
+def tail(args):
+    from scan import text_of, user_prompt
+    sid, n = args[0], int(args[1]) if len(args) > 1 else 6
+    hits = [p for base in (Path.home() / ".claude", Path.home() / ".claude-scriptura")
+            for p in (base / "projects").glob(f"*/{sid}*.jsonl")]
+    if not hits:
+        sys.exit(f"no transcript for {sid}")
+    turns = []
+    with open(max(hits, key=lambda p: p.stat().st_mtime), encoding="utf-8", errors="replace") as f:
+        for line in f:
+            try:
+                e = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if e.get("isSidechain"):
+                continue
+            if e.get("type") == "user":
+                t = user_prompt(e)
+                who = "ALEX"
+            elif e.get("type") == "assistant":
+                t = text_of((e.get("message") or {}).get("content") or []).strip()
+                who = "CLAUDE"
+            else:
+                continue
+            if t:
+                turns.append(f"{who}: {t[:600]}" + (" …" if len(t) > 600 else ""))
+    print("\n\n".join(turns[-n:]))
+
+
 if __name__ == "__main__":
     a = sys.argv[1:]
-    if not a or a[0] not in ("plan", "build", "ops"):
+    cmds = {"plan": plan, "build": build, "ops": ops, "tail": tail}
+    if not a or a[0] not in cmds:
         sys.exit(__doc__)
-    {"plan": plan, "build": build, "ops": ops}[a[0]](a[1:])
+    cmds[a[0]](a[1:])
