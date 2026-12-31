@@ -42,6 +42,8 @@ A row's `status` is your judgment, one of:
 
 `summary` is one or two sentences on what the session was doing. `next` is what's left, phrased as Alex's action for `needs-you`. Write both for Alex scanning: plain, specific, names and numbers kept.
 
+`title` names the whole session in 3 to 7 words, sentence case, like a good tab label: what it's about, not how it started (`Quarterly budget spreadsheet cleanup`, not `Help with a file`). Claude Code's own title often describes only the first prompt. Keep the previous title when it still fits, so cards don't get renamed at every snapshot. A title Alex set with `/rename` is never replaced: the digest marks it `(named by Alex: keep)`, and `build` ignores a title given for it. Claude Code's title stays in the hidden search text.
+
 ## Snapshot
 
 ```bash
@@ -53,7 +55,7 @@ D=~/.local/state/session-board; S=~/Developer/agent-skills/sessions/scripts; mkd
     - `ArtifactData` `list` on `marks`, `query: {limit: 1000}`, `out_dir: $D/m`. The files land in `$D/m/marks/`.
 2. Scan: `python3 $S/scan.py --prev $P > $D/scan.json`. This lists every live interactive CLI session in `~/.claude` and `~/.claude-scriptura` and re-reads every row of the previous snapshot.
 3. Plan: `python3 $S/sync.py plan $D/scan.json --prev $P --marks $D/m/marks`. This prints a digest only for sessions that are new or active since the last snapshot, or that carry a note Alex saved since then, running or not (first and last prompt, the harness recap, the tail of the last reply, `ALEX'S NOTE`).
-4. Assess: write `$D/assess.json` as `{"<8-char id>": [status, summary, next]}` for every session in the digest, and nothing else. When the digest isn't enough, read the tail of the session's `transcript` path from `scan.json`.
+4. Assess: write `$D/assess.json` as `{"<8-char id>": [status, summary, next, title]}` for every session in the digest, and nothing else. Leave `title` out only for sessions named by Alex. When the digest isn't enough, read the tail of the session's `transcript` path from `scan.json`.
     - **Alex's note outranks the transcript.** If it says the work is done, set `finished` (or `done` if he says it's closed) and fold the specifics into `summary`: what closed it, and the link if he gave one. If it says what's left, put that in `next`. Open a link he gives only when the note asks you to check something there.
 5. Build: `python3 $S/sync.py build $D/scan.json $D/assess.json $D/snapshot.json --prev $P --marks $D/m/marks`. It prints `doc_id`. Rows from the previous snapshot that stopped running stay on the board (`alive: false`) until they're done. Done rows that stopped running drop off after 7 days.
 6. Publish: `ArtifactData` `set` on `scans`, `doc_id` from step 5, `file_path: $D/snapshot.json`.

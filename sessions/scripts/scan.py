@@ -115,7 +115,7 @@ def board_only_prompt(p):
 
 def read_transcript(path):
     info = {
-        "title": None, "firstPrompt": None, "lastPrompt": None, "prompts": 0,
+        "title": None, "titleCustom": False, "firstPrompt": None, "lastPrompt": None, "prompts": 0,
         "lastAssistant": None, "awaySummary": None, "lastActivity": None,
         "ranDone": False, "doneClean": False, "endsWithToolUse": False,
         "bridge": None, "boardOnly": None,
@@ -179,6 +179,7 @@ def read_transcript(path):
     info["boardOnly"] = bool(info["boardOnly"])
     info["midPrompts"] = [m for m in mids[:-1] if m]  # between the first and the last prompt
     info["title"] = custom or ai
+    info["titleCustom"] = bool(custom)  # named by Alex (/rename): the board never retitles it
     info["lastSpeaker"] = last_kind
     return info
 
@@ -219,7 +220,7 @@ def record(account, sid, reg=None):
         "transcript": str(tpath) if tpath else None,
     }
     info = read_transcript(tpath) if tpath else {
-        "title": None, "firstPrompt": None, "lastPrompt": None, "prompts": 0,
+        "title": None, "titleCustom": False, "firstPrompt": None, "lastPrompt": None, "prompts": 0,
         "lastAssistant": None, "awaySummary": None, "lastActivity": None,
         "ranDone": False, "doneClean": False, "endsWithToolUse": False,
         "bridge": None, "lastSpeaker": None,

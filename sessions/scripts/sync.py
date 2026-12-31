@@ -32,7 +32,9 @@ Subcommands
 
 SCAN     scan.py output
 PREV     the previous scans/<id> doc (ArtifactData query with out_dir)
-ASSESS   {"<sid or 8-char prefix>": [status, summary, next]}
+ASSESS   {"<sid or 8-char prefix>": [status, summary, next, title?]}; title
+         replaces Claude Code's auto title (kept as boardTitle), never one
+         Alex set with /rename (titleCustom)
 MARKSDIR the dumped marks/ collection (ArtifactData list with out_dir); the
          folder holding <sid>.json files
 """
@@ -44,7 +46,7 @@ from pathlib import Path
 
 SCAN_FIELDS = (
     "title", "account", "alive", "tabName", "lastActivity", "resume", "app", "web", "cwd",
-    "ranDone", "doneClean", "boardOnly",
+    "ranDone", "doneClean", "boardOnly", "titleCustom",
 )
 SEARCH_WORDS = 200  # word budget for a row's hidden `search` text
 SEARCH_RESERVE = {"first": 50, "last": 40, "recap": 30}  # words each gets before middle prompts are added
@@ -149,6 +151,23 @@ def new_note(mark, since):
     return mark["note"] if not since or (mark.get("noteAt") or "") > since else None
 
 
+def apply_title(row, a, p, own):
+    """Use the snapshot's title (a[3], else the last one written) unless Alex named the session himself.
+    Claude Code's own title stays searchable."""
+    if row.get("titleCustom"):
+        row.pop("boardTitle", None)
+        return
+    t = (a[3] if a and len(a) > 3 else None) or p.get("boardTitle")
+    if not t:
+        return
+    row["title"] = row["boardTitle"] = t
+    own = p.get("ownTitle") if own == t else own  # a carried-over row already holds the board title
+    if own and own != t:
+        row["ownTitle"] = own
+        if own not in (row.get("search") or ""):
+            row["search"] = own + " ¶ " + (row.get("search") or "")
+
+
 def plan(args):
     prev_doc = load_prev_doc(opt(args, "--prev"))
     prev = prev_doc.get("sessions", {})
@@ -167,9 +186,10 @@ def plan(args):
         n += 1
         flag = "DONE" if r.get("doneClean") else ("ran /done, then more" if r.get("ranDone") else "")
         print(f"## {r['id'][:8]} {r['account']} guess={r['status']} reg={r.get('regStatus')} "
-              f"last={(r.get('lastActivity') or '')[:16]} prompts={r['prompts']} {flag} | {r.get('title')}")
+              f"last={(r.get('lastActivity') or '')[:16]} prompts={r['prompts']} {flag} | {r.get('title')}{' (named by Alex: keep)' if r.get('titleCustom') else ''}")
         if p:
-            print(f"  previous: [{p.get('status')}] {p.get('summary')} | next: {p.get('next')}")
+            print(f"  previous: [{p.get('status')}] {p.get('summary')} | next: {p.get('next')}"
+                  + (f" | title: {p['boardTitle']}" if p.get("boardTitle") else ""))
         print(f"  first> {(r.get('firstPrompt') or '')[:200]}")
         print(f"  last>  {(r.get('lastPrompt') or '')[:200]}")
         print(f"  recap: {(r.get('awaySummary') or '')[:320]}")
@@ -208,7 +228,7 @@ def build(args):
         p = prev.get(sid, {})
         a = assess.get(sid) or assess.get(sid[:8])
         if a:
-            row["status"], row["summary"], row["next"] = a
+            row["status"], row["summary"], row["next"] = a[:3]
         elif p.get("summary"):
             row["status"], row["summary"], row["next"] = p.get("status"), p.get("summary"), p.get("next")
         else:
@@ -217,6 +237,7 @@ def build(args):
         if r.get("doneClean"):
             row["status"] = "done"
         row["search"] = search_text(r) or p.get("search")
+        apply_title(row, a, p, r.get("title"))
         row["firstSeen"] = p.get("firstSeen") or now.isoformat()
         if not r.get("alive"):
             row["closedAt"] = p.get("closedAt") or now.isoformat()
@@ -227,7 +248,8 @@ def build(args):
         row = dict(p)
         a = assess.get(sid) or assess.get(sid[:8])
         if a:  # a closed session re-assessed because of a new note from Alex
-            row["status"], row["summary"], row["next"] = a
+            row["status"], row["summary"], row["next"] = a[:3]
+            apply_title(row, a, p, p.get("title"))
         row["alive"] = False
         row["closedAt"] = p.get("closedAt") or now.isoformat()
         rows[sid] = row
